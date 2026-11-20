@@ -36,3 +36,4 @@ blob-report/
 # Agent and local files stay out of the repository.
 .claude/
 __pycache__/
+settings.local.json
