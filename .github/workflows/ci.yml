@@ -9,8 +9,9 @@
 # a module is missing.
 #
 # The forge holds main and GitHub mirrors it; both run these jobs. The forge's
-# Gitea ignores a job's timeout-minutes, concurrency and permissions, so every
-# step that can hang carries its own timeout-minutes.
+# Gitea ignores a job's timeout-minutes and concurrency, so every step that can
+# hang carries its own timeout-minutes. Gitea 28 enforces permissions, so the
+# workflow grants contents read for actions/checkout.
 name: CI
 
 on:
@@ -29,9 +30,10 @@ on:
   schedule:
     - cron: "23 4 * * *"
 
-# Least privilege: no scopes. The one exception is audit-heal, which commits
-# bun's own audit fix to the branch it ran on.
-permissions: {}
+# Least privilege: read the repository and nothing else. The one exception is
+# audit-heal, which commits bun's own audit fix to the branch it ran on.
+permissions:
+  contents: read
 
 # On GitHub a newer push, PR update or manual run cancels this workflow's in-flight run on the same ref.
 # On the forge every run keeps its own group and is never cancelled: Forge Queue waits on each sha's result and reads a cancel as red.
