@@ -37,3 +37,9 @@ blob-report/
 .claude/
 __pycache__/
 settings.local.json
+
+# Agent files stay out of the repository.
+CLAUDE.md
+AGENTS.md
+CONTRIBUTING.md
+.cursorrules
