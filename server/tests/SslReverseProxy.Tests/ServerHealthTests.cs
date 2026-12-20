@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using SslReverseProxy.Api.Health;
 using SslReverseProxy.Core.Abstractions;
 using SslReverseProxy.Core.Domain;
 using SslReverseProxy.Infrastructure.Persistence;
@@ -134,7 +135,10 @@ public class ServerHealthTests
 
         var created = await client.PostAsJsonAsync("/api/servers", new { name = "Unprobed", host = "192.0.2.60", os = "linux" });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        // The disabled hosted worker exits. Await that exit before checking the API status.
+        var monitorRun = factory.Services.GetRequiredService<ServerHealthMonitor>().ExecuteTask;
+        Assert.NotNull(monitorRun);
+        await monitorRun.WaitAsync(TimeSpan.FromSeconds(10));
 
         var servers = await client.GetFromJsonAsync<List<ServerResult>>("/api/servers");
         Assert.NotNull(servers);
