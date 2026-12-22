@@ -24,7 +24,9 @@ COPY . .
 RUN dotnet restore src/SslReverseProxy.Api/SslReverseProxy.Api.csproj
 RUN dotnet publish src/SslReverseProxy.Api/SslReverseProxy.Api.csproj -c Release -o /app --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+# Ubuntu 26.04 for its OpenSSL 3.5: .NET takes its TLS key exchange from there, and the default
+# image's OpenSSL 3.0 has no post-quantum hybrid (X25519MLKEM768).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute AS final
 WORKDIR /app
 
 # curl for the compose healthcheck (the .NET runtime images ship without it); setcap for Caddy's ports.

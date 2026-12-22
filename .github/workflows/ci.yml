@@ -256,6 +256,9 @@ jobs:
           modules=$(docker run --rm --entrypoint caddy sslreverseproxy:ci list-modules)
           grep -qx 'http.handlers.rate_limit' <<< "$modules"
           grep -qx 'dns.providers.cloudflare' <<< "$modules"
+          # .NET's TLS (health checks, alerts, HTTPS on the control API) gets hybrid key exchange from the image's OpenSSL.
+          kems=$(docker run --rm --entrypoint openssl sslreverseproxy:ci list -kem-algorithms)
+          grep -q 'X25519MLKEM768' <<< "$kems"
           # The image runs unprivileged, and its Caddy binds a port below 1024 by its file capability alone.
           [ "$(docker run --rm --entrypoint id sslreverseproxy:ci -u)" != 0 ]
           bound=0

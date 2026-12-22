@@ -60,7 +60,7 @@ Caddy's config is built from the rules, certificate rows and renewal marks. `Pro
 | `Proxy:TrafficSampleSeconds` | Seconds between dashboard traffic samples (60; 0 off). Each sample is the change in Caddy's metrics since the last; samples are kept 25 hours. |
 | `Proxy:AllowLoopbackUpstreams`, `Proxy:AllowPrivateUpstreams` | SSRF policy. |
 | `Proxy:TrustedProxyCidrs` | CIDRs of L7 proxies in front of Caddy. Empty (default) ignores `X-Forwarded-For`, which keeps the per-route IP lists unspoofable when Caddy faces clients directly. |
-| `Proxy:TlsMinVersion`, `Proxy:TlsCipherSuites` | Data-plane TLS floor: `tls1.2` or `tls1.3`; any other value is treated as `tls1.2`. A cipher name Caddy does not know fails the whole config load, so run `POST /api/proxy/validate` after changing the list. |
+| `Proxy:TlsMinVersion`, `Proxy:TlsCipherSuites` | Data-plane TLS floor: `tls1.2` or `tls1.3`; any other value is treated as `tls1.2`. A cipher name Caddy does not know fails the whole config load, so run `POST /api/proxy/validate` after changing the list. Post-quantum hybrid key exchange (`X25519MLKEM768`) needs TLS 1.3 and is on by default, to browsers and to `https://` upstreams; a client without it gets a classical group. |
 | `Proxy:ReadHeaderTimeoutSeconds`, `Proxy:ReadTimeoutSeconds`, `Proxy:WriteTimeoutSeconds`, `Proxy:IdleTimeoutSeconds` | Data-plane timeouts; 0 keeps Caddy's default, which for read and write is none. |
 | `Proxy:AccessLogPath`, `AccessLogRollSizeMb`, `AccessLogKeepDays` | Data-plane access log as JSON lines. Off by default: records carry client IPs and URLs. |
 | `Proxy:RecentRequests` | Each rule's recent requests in memory, below. On by default. |

@@ -436,6 +436,15 @@ public class CaddyHardeningTests
         Assert.Equal("tls1.2", (string?)policy["protocol_min"]);
     }
 
+    [Fact]
+    public void KeyExchangeGroups_AreLeftToCaddy()
+    {
+        // Caddy's defaults put X25519MLKEM768 first. A "curves" list would replace them.
+        var cfg = Build(Rule(r => { r.EnableTls = true; r.UpstreamUrl = "https://backend.example.com"; }));
+        Assert.Null(((JsonArray)Srv(cfg)["tls_connection_policies"]!).Single()!["curves"]);
+        Assert.Null(Handler(cfg, "reverse_proxy")["transport"]!["tls"]!["curves"]);
+    }
+
     [Theory]
     [InlineData("tls1.3", "tls1.3")]
     [InlineData("tls1.2", "tls1.2")]
