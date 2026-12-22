@@ -120,6 +120,10 @@ public static class CaddyConfigBuilder
         foreach (var callback in BuildSignInCallbackRoutes(active).Reverse())
             (callback.Tls ? tlsRoutes : plainRoutes).Insert(0, callback.Route);
 
+        // First, so nothing in the rules can answer for the console.
+        if (plan.ConsoleHost is { } console)
+            tlsRoutes.Insert(0, BuildConsoleRoute(console, options));
+
         // One server per port. A TLS host's route on a server that also listens
         // on the HTTP port is proxied in plaintext there, because automatic
         // HTTPS appends its redirect after the host's own route.
@@ -143,14 +147,14 @@ public static class CaddyConfigBuilder
             var policy = new JsonObject { ["protocol_min"] = NormalizeTlsVersion(options.TlsMinVersion) };
             var ciphers = ParseCsv(options.TlsCipherSuites);
             if (ciphers.Count > 0) policy["cipher_suites"] = ToJsonArray(ciphers);
-            var https = Server(options.HttpsPort, tlsRoutes, active, options);
+            var https = Server(options.HttpsPort, tlsRoutes, active, plan.ConsoleHost, options);
             https["tls_connection_policies"] = new JsonArray { policy };
             servers[HttpsServer] = https;
         }
 
         // Always present: it carries the redirects for the TLS hosts. Listening
         // only on the HTTP port keeps automatic HTTPS off the plaintext hosts.
-        servers[HttpServer] = Server(options.HttpPort, plainRoutes, active, options);
+        servers[HttpServer] = Server(options.HttpPort, plainRoutes, active, plan.ConsoleHost, options);
 
         var http = new JsonObject
         {
@@ -191,7 +195,7 @@ public static class CaddyConfigBuilder
     }
 
     /// <summary>Settings shared by both servers: client IP, timeouts and the access log.</summary>
-    private static JsonObject Server(int port, JsonArray routes, IReadOnlyList<ProxyRule> active, ProxyOptions options)
+    private static JsonObject Server(int port, JsonArray routes, IReadOnlyList<ProxyRule> active, string? consoleHost, ProxyOptions options)
     {
         var srv = new JsonObject
         {
@@ -228,6 +232,7 @@ public static class CaddyConfigBuilder
         {
             var logs = new JsonObject { ["default_logger_name"] = AccessLogName };
             var skip = active.Where(r => r.SkipAccessLog).Select(r => r.Domain)
+                .Concat(consoleHost is null ? [] : [consoleHost])
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (skip.Count > 0) logs["skip_hosts"] = ToJsonArray(skip);
             srv["logs"] = logs;
@@ -235,6 +240,34 @@ public static class CaddyConfigBuilder
 
         return srv;
     }
+
+    /// <summary>
+    /// The control plane's own pages and API. It takes the client's address from X-Forwarded-For, for its rate
+    /// limits and audit log, so the header holds the one address Caddy settled on.
+    /// </summary>
+    private static JsonObject BuildConsoleRoute(string host, ProxyOptions options)
+    {
+        var proxy = BuildReverseProxyHandler(new ProxyRule { UpstreamUrl = ControlPlane(options) });
+        proxy["headers"] = new JsonObject
+        {
+            ["request"] = new JsonObject
+            {
+                ["set"] = new JsonObject { ["X-Forwarded-For"] = new JsonArray { "{http.vars.client_ip}" } },
+            },
+        };
+        return new JsonObject
+        {
+            ["match"] = new JsonArray { new JsonObject { ["host"] = new JsonArray { host } } },
+            ["handle"] = new JsonArray { proxy },
+            ["terminal"] = true,
+        };
+    }
+
+    /// <summary>Whether a config serves the console on <paramref name="host"/> before any other route.</summary>
+    public static bool ServesConsole(JsonObject config, string host) =>
+        config["apps"]?["http"]?["servers"]?[HttpsServer]?["routes"] is JsonArray { Count: > 0 } routes
+        && routes[0]?["match"]?[0]?["host"]?[0] is JsonValue v && v.TryGetValue(out string? first)
+        && string.Equals(first, host, StringComparison.OrdinalIgnoreCase);
 
     private static bool AccessLogged(ProxyOptions options) =>
         options.RecentRequests || !string.IsNullOrWhiteSpace(options.AccessLogPath);
@@ -313,7 +346,7 @@ public static class CaddyConfigBuilder
         foreach (var c in named)
         {
             var policy = new JsonObject { ["subjects"] = new JsonArray { c.Domain } };
-            if (SubjectIssuer(c, options) is { } subjectIssuer)
+            if (SubjectIssuer(c, plan.AcmeEmail, options) is { } subjectIssuer)
                 policy["issuers"] = new JsonArray { subjectIssuer };
             // Due for renewal at once, so Caddy's next maintenance pass reissues it in place while the
             // current certificate keeps serving. The monitor drops this once a new serial is served.
@@ -321,7 +354,7 @@ public static class CaddyConfigBuilder
                 policy["renewal_window_ratio"] = ForcedRenewalRatio;
             policies.Add(policy);
         }
-        if (BuildIssuer(options) is { } issuer)
+        if (BuildIssuer(plan.AcmeEmail, options) is { } issuer)
             policies.Add(new JsonObject { ["issuers"] = new JsonArray { issuer } });
         if (policies.Count > 0)
             automation["policies"] = policies;
@@ -343,11 +376,11 @@ public static class CaddyConfigBuilder
         return !CertificateNames.IsWildcard(c.Domain);
     }
 
-    private static JsonObject? SubjectIssuer(CertificatePlan c, ProxyOptions options)
+    private static JsonObject? SubjectIssuer(CertificatePlan c, string? setupEmail, ProxyOptions options)
     {
         if (UsesInternalIssuer(options) || c.Challenge != CertificateChallenge.DnsCloudflare)
-            return BuildIssuer(options);
-        var acme = AcmeIssuer(options);
+            return BuildIssuer(setupEmail, options);
+        var acme = AcmeIssuer(AcmeEmail(setupEmail, options), options);
         var dns = new JsonObject
         {
             ["provider"] = new JsonObject
@@ -367,16 +400,20 @@ public static class CaddyConfigBuilder
         string.Equals(options.CertificateIssuer?.Trim(), "internal", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Null leaves Caddy's default issuers (Let's Encrypt, then ZeroSSL) in place.</summary>
-    private static JsonObject? BuildIssuer(ProxyOptions options)
+    private static JsonObject? BuildIssuer(string? setupEmail, ProxyOptions options)
     {
         if (UsesInternalIssuer(options))
             return new JsonObject { ["module"] = "internal" };
-        if (string.IsNullOrWhiteSpace(options.AcmeContactEmail) && !options.UseAcmeStaging)
-            return null;
-        return AcmeIssuer(options);
+        var email = AcmeEmail(setupEmail, options);
+        return email is null && !options.UseAcmeStaging ? null : AcmeIssuer(email, options);
     }
 
-    private static JsonObject AcmeIssuer(ProxyOptions options)
+    private static string? AcmeEmail(string? setupEmail, ProxyOptions options) =>
+        !string.IsNullOrWhiteSpace(options.AcmeContactEmail) ? options.AcmeContactEmail
+        : !string.IsNullOrWhiteSpace(setupEmail) ? setupEmail
+        : null;
+
+    private static JsonObject AcmeIssuer(string? email, ProxyOptions options)
     {
         var acme = new JsonObject
         {
@@ -385,8 +422,7 @@ public static class CaddyConfigBuilder
                 ? "https://acme-staging-v02.api.letsencrypt.org/directory"
                 : "https://acme-v02.api.letsencrypt.org/directory",
         };
-        if (!string.IsNullOrWhiteSpace(options.AcmeContactEmail))
-            acme["email"] = options.AcmeContactEmail;
+        if (email is not null) acme["email"] = email;
         return acme;
     }
 

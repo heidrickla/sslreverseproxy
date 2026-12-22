@@ -1,6 +1,6 @@
 import { Area } from 'react-easy-crop';
 import { Permission } from './utils/permissions';
-import type { ChallengeName, Rule } from './services/apiClient';
+import type { ChallengeName, PasskeySignIn, Rule } from './services/apiClient';
 
 export type View = 'dashboard' | 'proxy' | 'servers' | 'ssl' | 'users' | 'api-keys' | 'audit-log' | 'settings';
 
@@ -100,11 +100,14 @@ export interface AuthContextType {
   authReady: boolean;
   /** The server offers passkey sign-in (Passkeys:RelyingPartyId is set). */
   passkeysEnabled: boolean;
+  /** No administrator exists yet, so the setup view replaces sign-in. */
+  setupNeeded: boolean;
   /** Shown on the sign-in view: the last sign-out could not end the passkey session. */
   authNotice: string | null;
   users: User[];
   login: (apiKey: string) => Promise<void>;
   loginWithPasskey: () => Promise<void>;
+  finishSetup: (signIn: PasskeySignIn) => void;
   logout: () => Promise<void>;
   switchUser: () => void;
   updateUser: (updatedUser: User) => void;

@@ -116,7 +116,7 @@ public interface IApiKeyService
 {
     /// <summary>
     /// Create a new key; the plaintext token is returned once and never persisted. Null scopes follow the
-    /// owner's role, which only the bootstrap key is issued with; callers check that scopes and expiry are allowed.
+    /// owner's role, which only the recovery and bootstrap keys are issued with; callers check that scopes and expiry are allowed.
     /// The owner is read and the key inserted in one write transaction (the caller's, or its own), and an
     /// inactive owner or scopes beyond the owner's role throw ApiKeyIssueRefusedException.
     /// </summary>

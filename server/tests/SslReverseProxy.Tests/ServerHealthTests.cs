@@ -77,7 +77,7 @@ public class ServerHealthTests
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         Assert.Equal(0, await db.Servers.CountAsync());
         Assert.Equal(0, await db.Certificates.CountAsync());
-        Assert.Equal(1, await db.Users.CountAsync()); // the bootstrap admin only
+        Assert.Equal(0, await db.Users.CountAsync()); // setup creates the first administrator
     }
 
     [Fact]

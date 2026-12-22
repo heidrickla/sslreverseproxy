@@ -10,7 +10,7 @@ public sealed record ApiKeyPreset(string Id, string Name, string Description, IR
 
 /// <summary>
 /// How a key's scopes are stored, and the presets and lifetimes keys are issued with. A key's scopes are a
-/// comma-separated list of permission names. Null belongs to the bootstrap key and to keys issued before
+/// comma-separated list of permission names. Null belongs to the recovery and bootstrap keys and to keys issued before
 /// full access was stored as a list; those follow the owner's role until they are rotated.
 /// </summary>
 public static class ApiKeyScopes

@@ -217,13 +217,15 @@ jobs:
           path: playwright-report
           retention-days: 7
 
-  # server/Dockerfile built as shipped: its Caddy carries both modules, it runs unprivileged,
-  # and the API answers the compose healthcheck's own command inside the container.
+  # server/Dockerfile built as shipped, then checked by .github/scripts/check_image.sh.
   image:
     name: Container image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: ShellCheck install.sh
+        timeout-minutes: 5
+        run: docker run --rm -i docker.io/koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f - < install.sh
       - name: Select the persistent Linux pool builder
         id: pool-buildx
         if: github.server_url != 'https://github.com'
@@ -240,45 +242,17 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         timeout-minutes: 30
         with:
-          context: server
+          context: .
+          file: server/Dockerfile
           load: true
           tags: sslreverseproxy:ci
           cache-from: ${{ github.server_url == 'https://github.com' && 'type=gha,scope=image' || '' }}
           cache-to: ${{ github.server_url == 'https://github.com' && 'type=gha,mode=max,scope=image' || '' }}
-      # The forge's jobs share the runner host's Docker daemon: the container gets this run's name,
-      # and it and the image are removed on every exit.
-      - name: Caddy modules present, healthcheck answers
+      - name: Caddy modules present, pages served, healthcheck answers
         timeout-minutes: 5
         run: |
-          set -euo pipefail
-          name="sslrp-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
-          trap 'docker rm -f "$name" > /dev/null 2>&1 || true; docker image rm sslreverseproxy:ci > /dev/null 2>&1 || true' EXIT
-          modules=$(docker run --rm --entrypoint caddy sslreverseproxy:ci list-modules)
-          grep -qx 'http.handlers.rate_limit' <<< "$modules"
-          grep -qx 'dns.providers.cloudflare' <<< "$modules"
-          # .NET's TLS (health checks, alerts, HTTPS on the control API) gets hybrid key exchange from the image's OpenSSL.
-          kems=$(docker run --rm --entrypoint openssl sslreverseproxy:ci list -kem-algorithms)
-          grep -q 'X25519MLKEM768' <<< "$kems"
-          # The image runs unprivileged, and its Caddy binds a port below 1024 by its file capability alone.
-          [ "$(docker run --rm --entrypoint id sslreverseproxy:ci -u)" != 0 ]
-          bound=0
-          docker run --rm --sysctl net.ipv4.ip_unprivileged_port_start=1024 --entrypoint timeout sslreverseproxy:ci 5 caddy respond --listen :80 ok || bound=$?
-          [ "$bound" = 124 ]
-          docker run -d --name "$name" -e Security__ApiKeyPepper="$(openssl rand -base64 32)" sslreverseproxy:ci
-          for _ in $(seq 1 60); do
-            [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
-            if docker exec "$name" curl -fsS http://localhost:8080/api/health; then
-              docker exec "$name" test -f /data/sslrp.db
-              exit 0
-            fi
-            sleep 1
-          done
-          # The first run logs the bootstrap admin key under DbBootstrapper: its entries are left out.
-          docker logs "$name" 2>&1 | awk '
-            /^[a-z]+: / { skip = ($0 ~ /^[a-z]+: DbBootstrapper\[/) }
-            /"Category": *"DbBootstrapper"/ || /One-time API key/ { next }
-            !skip { print }'
-          exit 1
+          trap 'docker image rm sslreverseproxy:ci > /dev/null 2>&1 || true' EXIT
+          .github/scripts/check_image.sh sslreverseproxy:ci
 
   # The high+ gate for scheduled and manual runs, on the npm registry's advisories
   # (the job name keeps "npm" for that, and so that nothing matching on it breaks).

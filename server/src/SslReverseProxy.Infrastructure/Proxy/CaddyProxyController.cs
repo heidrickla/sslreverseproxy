@@ -153,7 +153,7 @@ public sealed class CaddyProxyController : IProxyController, IDisposable
         try
         {
             // Refused whatever the process state, so a stopped proxy reports why its rules cannot load.
-            if (RoutePath.Conflicts(rules).Concat(PlaceholderIssues(rules)).FirstOrDefault() is { } refused)
+            if (RoutePath.Conflicts(rules, plan.ConsoleHost).Concat(PlaceholderIssues(rules)).FirstOrDefault() is { } refused)
                 return Faulted(refused);
 
             if (_process is null || _process.HasExited)
@@ -181,7 +181,7 @@ public sealed class CaddyProxyController : IProxyController, IDisposable
 
         // Structural checks always run, regardless of whether Caddy is installed.
         var enabled = rules.Where(r => r.Enabled).ToList();
-        issues.AddRange(RoutePath.Conflicts(enabled));
+        issues.AddRange(RoutePath.Conflicts(enabled, plan.ConsoleHost));
         issues.AddRange(PlaceholderIssues(enabled));
 
         foreach (var r in enabled)

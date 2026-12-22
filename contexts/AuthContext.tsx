@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { AuthContextType, User, UserRole } from '../types';
 import useApiData from '../hooks/useApiData';
 import { Permission } from '../utils/permissions';
-import { api, ApiError, apiKeyStore, csrfStore, sessionsAvailable, WhoAmI } from '../services/apiClient';
+import { api, ApiError, apiKeyStore, csrfStore, PasskeySignIn, sessionsAvailable, WhoAmI } from '../services/apiClient';
 import { getPasskey } from '../utils/webauthn';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -55,6 +55,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [authReady, setAuthReady] = useState(false);
     const [passkeysEnabled, setPasskeysEnabled] = useState(false);
+    const [setupNeeded, setSetupNeeded] = useState(false);
     const [authNotice, setAuthNotice] = useState<string | null>(null);
 
     // Sign-in and sign-out change the same credentials, so they run one at a time, in the order asked.
@@ -82,7 +83,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         let cancelled = false;
         (async () => {
             const passkeys = sessionsAvailable() && await api.auth.methods().then(m => m.passkeys, () => false);
+            const needed = await api.setup.needed().then(s => s.needed, () => false);
             if (!cancelled) setPasskeysEnabled(passkeys);
+            if (needed) {
+                if (cancelled) return;
+                apiKeyStore.clear(); // of an installation that is gone
+                setSetupNeeded(true);
+                setAuthReady(true);
+                return;
+            }
             const session = !apiKeyStore.get() && passkeys ? await api.auth.session().catch(() => null) : null;
             if (session) {
                 if (!cancelled) csrfStore.set(session.csrfToken);
@@ -157,6 +166,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setAuthNotice(null);
     }), [inTurn]);
 
+    // The server signed the new administrator in and set the session cookie.
+    const finishSetup = useCallback((signIn: PasskeySignIn) => {
+        csrfStore.set(signIn.csrfToken);
+        setPasskeysEnabled(true);
+        setSetupNeeded(false);
+        setCurrentUser(userFromWhoAmI(signIn.user));
+    }, []);
+
     // Sign-out ends every credential the browser holds. The page signs out at once; the server revokes
     // any session on the cookie after the sign-in or sign-out ahead of it.
     const logout = useCallback(async () => {
@@ -186,10 +203,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         currentUser,
         authReady,
         passkeysEnabled,
+        setupNeeded,
         authNotice,
         users,
         login,
         loginWithPasskey,
+        finishSetup,
         logout,
         switchUser,
         updateUser,

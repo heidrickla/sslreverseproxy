@@ -1,73 +1,118 @@
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
-using SslReverseProxy.Api.Security;
+using System.Net;
+using SslReverseProxy.Infrastructure.Security;
 using Xunit;
 
 namespace SslReverseProxy.Tests;
 
-public class PepperStartupTests
+/// <summary>The API keys of an installation outlive any start, whatever pepper that start is given.</summary>
+public sealed class PepperStartupTests : IDisposable
 {
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("not base64!")]
-    public void AnUnusablePepper_IsRefused(string? pepper) => Assert.NotNull(SecurityOptions.PepperRefusal(pepper));
+    private readonly string _db = ProductionFactory.NewDbPath();
+
+    public void Dispose() => ProductionFactory.DeleteDatabase(_db);
+
+    private static string NewPepper(int bytes = 32) => Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(bytes));
+
+    private ProductionFactory Start(string? pepper) =>
+        new(_db, new Dictionary<string, string?> { ["Security:ApiKeyPepper"] = pepper });
+
+    private static async Task<HttpStatusCode> WhoAmI(ProductionFactory f, string key)
+    {
+        var client = f.Https();
+        client.DefaultRequestHeaders.Add("X-Api-Key", key);
+        return (await client.GetAsync("/api/whoami")).StatusCode;
+    }
+
+    private string FirstStart(string? pepper)
+    {
+        using var f = Start(pepper);
+        return f.AdminKey();
+    }
+
+    private static string StartFailure(ProductionFactory f)
+    {
+        using (f) return Assert.ThrowsAny<Exception>(() => f.CreateClient()).ToString();
+    }
 
     [Fact]
-    public void AGeneratedPepper_IsAccepted_AndNotShort()
+    public async Task ANewPepperOnEveryStart_BreaksNoKey()
     {
-        var pepper = Convert.ToBase64String(new byte[32]);
-        Assert.Null(SecurityOptions.PepperRefusal(pepper));
-        Assert.False(SecurityOptions.PepperIsShort(pepper));
-        Assert.True(SecurityOptions.PepperIsShort(Convert.ToBase64String(new byte[16])));
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("not base64!")]
-    public void Production_DoesNotStart_WithoutAUsablePepper(string? pepper)
-    {
-        using var factory = new ProductionFactory(pepper);
-        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
-        Assert.Contains("Security:ApiKeyPepper", ex.ToString());
+        var key = FirstStart(NewPepper());
+        foreach (var next in new[] { NewPepper(), null, "", "not base64!", NewPepper() })
+        {
+            using var f = Start(next);
+            Assert.Equal(HttpStatusCode.OK, await WhoAmI(f, key));
+        }
     }
 
     [Fact]
-    public async Task Production_Starts_WithAShortPepper()
+    public async Task WithoutAPepper_OneIsMade_Private_AndKept()
     {
-        using var factory = new ProductionFactory(Convert.ToBase64String(new byte[16]));
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-        var resp = await client.GetAsync("/api/health");
-        Assert.True(resp.IsSuccessStatusCode, resp.StatusCode.ToString());
+        var key = FirstStart(null);
+        var path = _db + ".pepper";
+        var made = File.ReadAllText(path);
+        Assert.Equal(ApiKeyPepper.Bytes, Convert.FromBase64String(made).Length);
+        if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+
+        using var f = Start(null);
+        Assert.Equal(HttpStatusCode.OK, await WhoAmI(f, key));
+        Assert.Equal(made, File.ReadAllText(path));
     }
 
-    private sealed class ProductionFactory(string? pepper) : WebApplicationFactory<Program>
+    /// <summary>A database from before the pepper had a file: its keys, and no file beside it.</summary>
+    [Fact]
+    public async Task AnOlderDatabase_KeepsItsPepper_OnceAKeyHasProvedIt()
     {
-        private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sslrp-pepper-{Guid.NewGuid():N}.db");
+        var pepper = NewPepper();
+        var key = FirstStart(pepper);
+        File.Delete(_db + ".pepper");
 
-        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
-            builder.ConfigureTestServices(s => s.RemoveAll<IHostedService>());
-
-        protected override IHost CreateHost(IHostBuilder builder)
+        // The upgrade ran the old README command, which made up a pepper. It must not become the kept one.
+        using (var wrong = Start(NewPepper()))
         {
-            builder.UseEnvironment("Production");
-            builder.ConfigureHostConfiguration(cfg => cfg.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:AppDb"] = $"Data Source={_dbPath}",
-                ["Security:ApiKeyPepper"] = pepper,
-            }));
-            return base.CreateHost(builder);
+            Assert.Equal(HttpStatusCode.Unauthorized, await WhoAmI(wrong, key));
+            Assert.False(File.Exists(wrong.PepperPath));
         }
-
-        protected override void Dispose(bool disposing)
+        using (var right = Start(pepper))
         {
-            base.Dispose(disposing);
-            try { if (File.Exists(_dbPath)) File.Delete(_dbPath); } catch { /* best effort */ }
+            Assert.False(File.Exists(right.PepperPath));
+            Assert.Equal(HttpStatusCode.OK, await WhoAmI(right, key));
+            Assert.Equal(pepper, File.ReadAllText(right.PepperPath));
         }
+        using var later = Start(NewPepper());
+        Assert.Equal(HttpStatusCode.OK, await WhoAmI(later, key));
+    }
+
+    [Fact]
+    public void AnOlderDatabase_WithoutItsPepper_DoesNotStart()
+    {
+        FirstStart(NewPepper());
+        File.Delete(_db + ".pepper");
+        Assert.Contains("Security:ApiKeyPepper is not set", StartFailure(Start(null)));
+        Assert.False(File.Exists(_db + ".pepper"));
+    }
+
+    [Fact]
+    public void ADamagedPepperFile_StopsTheStart_AndStaysAsItIs()
+    {
+        FirstStart(NewPepper());
+        foreach (var damaged in new[] { "", "not base64!" })
+        {
+            File.WriteAllText(_db + ".pepper", damaged);
+            Assert.Contains("Restore it from a backup", StartFailure(Start(NewPepper())));
+            Assert.Equal(damaged, File.ReadAllText(_db + ".pepper"));
+        }
+    }
+
+    [Fact]
+    public void AFirstStart_WithAPepperThatIsNotBase64_IsRefused() =>
+        Assert.Contains("Security:ApiKeyPepper is not base64", StartFailure(Start("not base64!")));
+
+    [Fact]
+    public async Task AShortPepper_StillStarts()
+    {
+        var key = FirstStart(NewPepper(16));
+        using var f = Start(null);
+        Assert.Equal(HttpStatusCode.OK, await WhoAmI(f, key));
     }
 }

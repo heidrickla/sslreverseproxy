@@ -80,43 +80,12 @@ public class ContractTests : IDisposable
     public async Task InProduction_TheOpenApiDocumentIsServedBehindSignIn()
     {
         using var prod = new ProductionFactory();
-        var https = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false };
-        Assert.Equal(HttpStatusCode.Unauthorized, (await prod.CreateClient(https).GetAsync("/api/openapi/v1.json")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await prod.Https().GetAsync("/api/openapi/v1.json")).StatusCode);
 
-        using var scope = prod.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var admin = db.Users.First(u => u.Role == Role.Admin);
-        var token = (await scope.ServiceProvider.GetRequiredService<IApiKeyService>()
-            .CreateAsync(admin.Id, "prod", DateTimeOffset.UtcNow.AddDays(1), [Permission.ServerRead])).PlaintextToken;
-        var client = prod.CreateClient(https);
-        client.DefaultRequestHeaders.Add("X-Api-Key", token);
+        var client = prod.Https();
+        client.DefaultRequestHeaders.Add("X-Api-Key", prod.AdminKey());
         var r = await client.GetAsync("/api/openapi/v1.json");
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         Assert.Contains("\"/api/servers\"", await r.Content.ReadAsStringAsync());
-    }
-
-    private sealed class ProductionFactory : WebApplicationFactory<Program>
-    {
-        private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sslrp-prod-{Guid.NewGuid():N}.db");
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder) =>
-            builder.ConfigureTestServices(s => s.RemoveAll<IHostedService>());
-
-        protected override IHost CreateHost(IHostBuilder builder)
-        {
-            builder.UseEnvironment("Production");
-            builder.ConfigureHostConfiguration(cfg => cfg.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:AppDb"] = $"Data Source={_dbPath}",
-                ["Security:ApiKeyPepper"] = Convert.ToBase64String(new byte[32]),
-            }));
-            return base.CreateHost(builder);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            try { if (File.Exists(_dbPath)) File.Delete(_dbPath); } catch { /* best effort */ }
-        }
     }
 }

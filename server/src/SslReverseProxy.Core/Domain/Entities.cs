@@ -332,10 +332,22 @@ public class AuditEntry
     public bool Success { get; set; } = true;
 }
 
-/// <summary>This installation's identity: one row, created on first start and never changed.</summary>
+/// <summary>This installation: one row, created on first start. Its id never changes.</summary>
 public class InstanceInfo
 {
     public int Id { get; set; } = 1;
     public Guid InstanceId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>
+    /// The origin the console is opened at, such as https://proxy.example.com, which Caddy then serves, or
+    /// http://localhost:8080 for this computer only. Null until setup or Console:Domain names one.
+    /// </summary>
+    public string? ConsoleOrigin { get; set; }
+
+    /// <summary>The ACME account email given at setup, used when Proxy:AcmeContactEmail is not set.</summary>
+    public string? AcmeEmail { get; set; }
+
+    /// <summary>An operator stopped the proxy, so a restart leaves it stopped.</summary>
+    public bool ProxyStopped { get; set; }
 }

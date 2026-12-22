@@ -446,7 +446,7 @@ public static class ServerEndpoints
     private static async Task<IResult?> ConflictProblemAsync(AppDbContext db, ProxyRule rule, CancellationToken ct)
     {
         var others = await db.Rules.AsNoTracking().Where(r => r.Enabled && r.Id != rule.Id).ToListAsync(ct);
-        return RoutePath.ConflictWith(rule, others) is { } message
+        return RoutePath.ConflictWith(rule, others, await db.ConsoleHostAsync(ct)) is { } message
             ? Results.ValidationProblem(new Dictionary<string, string[]> { ["domain"] = [message] })
             : null;
     }

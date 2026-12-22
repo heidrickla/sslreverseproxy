@@ -15,16 +15,16 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
     {
-        var connString = config.GetConnectionString("AppDb") ?? "Data Source=sslrp.db";
-        services.AddDbContext<AppDbContext>(o => o.UseSqlite(connString));
+        services.AddDbContext<AppDbContext>(o => o.UseSqlite(DatabaseFile.ConnectionString(config)));
 
         services.Configure<ProxyOptions>(config.GetSection(ProxyOptions.SectionName));
 
         services.AddSingleton(TimeProvider.System);
 
-        // API-key pepper comes from configuration/secret store, never source.
-        var pepper = config["Security:ApiKeyPepper"];
-        services.AddSingleton<IApiKeyHasher>(_ => new ApiKeyHasher(pepper));
+        services.AddSingleton(new ApiKeyPepper(config["Security:ApiKeyPepper"], DatabaseFile.Beside(config, ".pepper")));
+        // Made on first use, after DbBootstrapper has settled the pepper.
+        services.AddSingleton<IApiKeyHasher>(sp => new ApiKeyHasher(sp.GetRequiredService<ApiKeyPepper>().Value));
+        services.AddSingleton(sp => new SetupCode(DatabaseFile.Beside(config, ".setup"), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(SecretRedactor.FromConfiguration(config));
         services.AddSingleton<BootstrapKeyBroker>();
         services.AddScoped<IApiKeyService, ApiKeyService>();

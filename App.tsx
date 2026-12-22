@@ -12,6 +12,7 @@ import Users from './views/Users';
 import ApiKeys from './views/ApiKeys';
 import Settings from './views/Settings';
 import LoginView from './components/Auth';
+import Setup from './components/Setup';
 // Imported here, not from index.css, so Vite bundles the font files.
 import '@fontsource-variable/plus-jakarta-sans';
 import './index.css';
@@ -19,7 +20,7 @@ import { useHorizontalScroll } from './hooks/useHorizontalScroll';
 import AuditLog from './views/AuditLog';
 
 const AppContent: React.FC = () => {
-  const { currentUser, authReady } = useAuth();
+  const { currentUser, authReady, setupNeeded } = useAuth();
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     try {
@@ -63,6 +64,10 @@ const AppContent: React.FC = () => {
   // Avoid flashing the login screen while a stored key is being verified.
   if (!authReady) {
       return <div className="min-h-screen bg-background" />;
+  }
+
+  if (setupNeeded) {
+      return <Setup />;
   }
 
   if (!currentUser) {

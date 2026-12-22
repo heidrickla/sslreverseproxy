@@ -40,7 +40,7 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAu
 
     private readonly IApiKeyService _apiKeys;
     private readonly AppDbContext _db;
-    private readonly PasskeyOptions _passkeys;
+    private readonly PasskeyHost _passkeys;
     private readonly TimeProvider _clock;
 
     public ApiKeyAuthenticationHandler(
@@ -49,13 +49,13 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAu
         UrlEncoder encoder,
         IApiKeyService apiKeys,
         AppDbContext db,
-        IOptions<PasskeyOptions> passkeys,
+        PasskeyHost passkeys,
         TimeProvider clock)
         : base(options, logger, encoder)
     {
         _apiKeys = apiKeys;
         _db = db;
-        _passkeys = passkeys.Value;
+        _passkeys = passkeys;
         _clock = clock;
     }
 
@@ -66,7 +66,7 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAu
         if (SignInEndpoints.IsSignInPath(Request.Path)) return AuthenticateResult.NoResult();
 
         var token = ExtractToken();
-        var cookie = _passkeys.Enabled ? Request.Cookies[SessionTokens.CookieName] : null;
+        var cookie = _passkeys.Value.Enabled ? Request.Cookies[SessionTokens.CookieName] : null;
 
         if (!string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(cookie))
             return AuthenticateResult.Fail("Send an API key or a session cookie, not both.");
@@ -150,10 +150,10 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAu
 
 /// <summary>
 /// For requests signed in with a session cookie, an unsafe method needs an <c>Origin</c> listed in
-/// <c>Passkeys:Origins</c> and the session's CSRF token in <c>X-CSRF-Token</c>. API-key requests carry no
+/// <c>Passkeys:Origins</c> (or the console's own address) and the session's CSRF token in <c>X-CSRF-Token</c>. API-key requests carry no
 /// ambient credential and pass through.
 /// </summary>
-public sealed class SessionCsrfMiddleware(RequestDelegate next, IOptions<PasskeyOptions> options)
+public sealed class SessionCsrfMiddleware(RequestDelegate next, PasskeyHost passkeys)
 {
     public async Task InvokeAsync(HttpContext ctx)
     {
@@ -162,7 +162,7 @@ public sealed class SessionCsrfMiddleware(RequestDelegate next, IOptions<Passkey
             && !HttpMethods.IsOptions(ctx.Request.Method))
         {
             var origin = ctx.Request.Headers.Origin.ToString();
-            if (!options.Value.AllowsOrigin(origin)
+            if (!passkeys.Value.AllowsOrigin(origin)
                 || !SessionTokens.CsrfMatches(secret, ctx.Request.Headers[SessionTokens.CsrfHeader].ToString()))
             {
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;

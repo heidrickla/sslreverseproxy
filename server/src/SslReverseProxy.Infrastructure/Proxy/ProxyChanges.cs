@@ -42,12 +42,11 @@ public sealed class ProxyChanges(IProxyController proxy)
         public async Task<ProxyStatus> ApplyRawAsync(string configJson, CancellationToken ct) =>
             Taken(await Owner.Proxy.ApplyRawConfigAsync(configJson, ct));
 
-        /// <summary>Starts Caddy. A process already running keeps its config, so only a new one counts as taken.</summary>
-        public async Task<ProxyStatus> StartAsync(CancellationToken ct)
+        /// <summary>Starts Caddy unless it runs already, then pushes a plan loaded inside this scope.</summary>
+        public async Task<ProxyStatus> StartAsync(ProxyPlan plan, CancellationToken ct)
         {
-            var running = (await Owner.Proxy.GetStatusAsync(ct)).State == ProxyState.Running;
             var status = await Owner.Proxy.StartAsync(ct);
-            return running ? status : Taken(status);
+            return status.State == ProxyState.Running ? await ApplyAsync(plan, ct) : status;
         }
 
         public async Task<ProxyStatus> StopAsync(CancellationToken ct)

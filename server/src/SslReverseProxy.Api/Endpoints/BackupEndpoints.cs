@@ -49,7 +49,7 @@ public static class BackupEndpoints
             ProxyPreviewDto? preview = null;
             if (stage.Problems.Count == 0)
             {
-                if (BuildProblem(db, proxy, out var next) is { } buildProblem) stage.Problem("rules", buildProblem);
+                if (BuildProblem(db, await db.LoadProxyPlanAsync(ctx.RequestAborted), proxy, out var next) is { } buildProblem) stage.Problem("rules", buildProblem);
                 else preview = ProxyEndpoints.ToDto(ConfigDiff.Compare(await proxy.GetRunningConfigJsonAsync(ctx.RequestAborted), next!, redactor));
             }
             db.ChangeTracker.Clear();
@@ -76,7 +76,7 @@ public static class BackupEndpoints
 
             var now = clock.GetUtcNow();
             var stage = await BackupImport.StageAsync(db, req.Document!, mode, validator, options.Value, now, ct);
-            if (stage.Problems.Count == 0 && BuildProblem(db, proxy, out _) is { } buildProblem) stage.Problem("rules", buildProblem);
+            if (stage.Problems.Count == 0 && BuildProblem(db, await db.LoadProxyPlanAsync(ct), proxy, out _) is { } buildProblem) stage.Problem("rules", buildProblem);
             if (stage.Problems.Count > 0) return Results.ValidationProblem(stage.Problems);
             try
             {
@@ -105,14 +105,18 @@ public static class BackupEndpoints
     }
 
     // The config the staged rows build, or why it cannot be built.
-    private static string? BuildProblem(AppDbContext db, IProxyController proxy, out string? config)
+    private static string? BuildProblem(AppDbContext db, ProxyPlan stored, IProxyController proxy, out string? config)
     {
         config = null;
-        var rules = BackupImport.FinalRules(db);
-        if (RoutePath.Conflicts(rules).FirstOrDefault() is { } conflict) return conflict;
+        var staged = stored with
+        {
+            Rules = BackupImport.FinalRules(db),
+            Certificates = BackupImport.FinalCertificates(db).Select(CertificatePlan.From).ToList(),
+        };
+        if (RoutePath.Conflicts(staged.Rules, staged.ConsoleHost).FirstOrDefault() is { } conflict) return conflict;
         try
         {
-            config = proxy.BuildConfigJson(new ProxyPlan(rules, BackupImport.FinalCertificates(db).Select(CertificatePlan.From).ToList()));
+            config = proxy.BuildConfigJson(staged);
             return null;
         }
         catch (InvalidOperationException ex)

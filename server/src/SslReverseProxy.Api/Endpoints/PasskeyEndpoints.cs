@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Fido2NetLib;
 using Fido2NetLib.Objects;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using SslReverseProxy.Api.Auth;
 using SslReverseProxy.Api.Contracts;
 using SslReverseProxy.Core.Abstractions;
@@ -27,10 +26,10 @@ public static class PasskeyEndpoints
     {
         var auth = app.MapGroup("/api/auth").WithTags("Auth");
 
-        auth.MapGet("/methods", (IOptions<PasskeyOptions> o) => Results.Ok(new AuthMethodsDto(o.Value.Enabled)))
+        auth.MapGet("/methods", (PasskeyHost o) => Results.Ok(new AuthMethodsDto(o.Value.Enabled)))
             .AllowAnonymous();
 
-        auth.MapPost("/passkey/options", (IFido2 fido2, PasskeyChallenges challenges, IOptions<PasskeyOptions> o) =>
+        auth.MapPost("/passkey/options", (IFido2 fido2, PasskeyChallenges challenges, PasskeyHost o) =>
         {
             if (!o.Value.Enabled) return NotConfigured();
             var options = fido2.GetAssertionOptions(new GetAssertionOptionsParams
@@ -43,7 +42,7 @@ public static class PasskeyEndpoints
         }).AllowAnonymous().RequireRateLimiting(OptionsLimit);
 
         auth.MapPost("/passkey", async (
-            IFido2 fido2, PasskeyChallenges challenges, IOptions<PasskeyOptions> o,
+            IFido2 fido2, PasskeyChallenges challenges, PasskeyHost o,
             AppDbContext db, IAuditLog audit, TimeProvider clock, HttpContext ctx) =>
         {
             if (!o.Value.Enabled) return NotConfigured();
@@ -82,16 +81,7 @@ public static class PasskeyEndpoints
 
             var now = clock.GetUtcNow();
             cred.LastUsedAt = now;
-            var session = new UserSession
-            {
-                UserId = user.Id,
-                PasskeyId = cred.Id,
-                Role = user.Role,
-                CreatedAt = now,
-                ExpiresAt = now.AddHours(Math.Clamp(o.Value.SessionHours, 1, 168)),
-            };
-            var (token, hash) = SessionTokens.Create(session.Id);
-            session.SecretHash = hash;
+            var (session, token) = NewSession(user, cred.Id, o.Value, now);
             db.Sessions.Add(session);
             // Ended sessions of this user are dropped here, so the table stays small without a sweeper.
             var ended = (await db.Sessions.Where(s => s.UserId == user.Id).ToListAsync(ct))
@@ -100,11 +90,8 @@ public static class PasskeyEndpoints
             user.LastSeenAt = now;
             await db.SaveChangesAsync(ct);
 
-            ctx.Response.Cookies.Append(SessionTokens.CookieName, token, SessionTokens.CookieOptions(session.ExpiresAt));
             await audit.WriteAsync(Entry(ctx, user.Name, user.Id, "Passkey Sign-In", cred.Name, true, null), ct);
-            var secret = token[(token.LastIndexOf('.') + 1)..];
-            return Results.Ok(new PasskeySignInDto(SessionTokens.CsrfToken(secret), session.ExpiresAt, new WhoAmIDto(
-                user.Id, user.Name, user.Role.ToString(), DtoMappings.Names(Permissions.For(user.Role)), WholeRole: true)));
+            return Results.Ok(SignedIn(ctx, user, session, token));
         }).AllowAnonymous().RequireRateLimiting(SignInLimit);
 
         // A reloaded page recovers the CSRF token for its cookie here.
@@ -144,31 +131,21 @@ public static class PasskeyEndpoints
 
         passkeys.MapPost("/options", async (
             ICurrentPrincipal me, AppDbContext db, IFido2 fido2, PasskeyChallenges challenges,
-            IOptions<PasskeyOptions> o, CancellationToken ct) =>
+            PasskeyHost o, CancellationToken ct) =>
         {
             if (!o.Value.Enabled) return NotConfigured();
             if (await db.Users.FindAsync([me.UserId], ct) is not { } user) return Results.NotFound();
             var existing = await db.Passkeys.Where(p => p.UserId == user.Id).Select(p => p.CredentialId).ToListAsync(ct);
             if (existing.Count >= MaxPerUser) return TooMany();
 
-            var options = fido2.RequestNewCredential(new RequestNewCredentialParams
-            {
-                User = new Fido2User { Id = user.Id.ToByteArray(), Name = user.Email, DisplayName = user.Name },
-                ExcludeCredentials = existing.Select(id => new PublicKeyCredentialDescriptor(id)).ToList(),
-                AuthenticatorSelection = new AuthenticatorSelection
-                {
-                    ResidentKey = ResidentKeyRequirement.Required,
-                    UserVerification = UserVerificationRequirement.Required,
-                },
-                AttestationPreference = AttestationConveyancePreference.None,
-            });
-            var json = options.ToJson();
+            var json = RegistrationOptions(fido2,
+                new Fido2User { Id = user.Id.ToByteArray(), Name = user.Email, DisplayName = user.Name }, existing);
             return Ceremony(challenges.Add(PasskeyChallenges.Kind.Register, user.Id, json), json);
         });
 
         passkeys.MapPost("/", async (
             JsonElement body, ICurrentPrincipal me, AppDbContext db, IFido2 fido2, PasskeyChallenges challenges,
-            IOptions<PasskeyOptions> o, IAuditLog audit, TimeProvider clock, HttpContext ctx) =>
+            PasskeyHost o, IAuditLog audit, TimeProvider clock, HttpContext ctx) =>
         {
             if (!o.Value.Enabled) return NotConfigured();
             var ct = ctx.RequestAborted;
@@ -200,18 +177,7 @@ public static class PasskeyEndpoints
                 return Results.BadRequest(new { message = "The passkey could not be verified." });
             }
 
-            var passkey = new PasskeyCredential
-            {
-                UserId = user.Id,
-                CredentialId = registered.Id,
-                PublicKey = registered.PublicKey,
-                SignCount = registered.SignCount,
-                Name = name,
-                AaGuid = registered.AaGuid,
-                BackupEligible = registered.IsBackupEligible,
-                BackedUp = registered.IsBackedUp,
-                CreatedAt = clock.GetUtcNow(),
-            };
+            var passkey = NewPasskey(registered, user.Id, name, clock.GetUtcNow());
             // The count and the insert share one write transaction, so parallel ceremonies cannot pass the limit.
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             if (await db.Passkeys.CountAsync(p => p.UserId == user.Id, ct) >= MaxPerUser)
@@ -244,6 +210,56 @@ public static class PasskeyEndpoints
         return app;
     }
 
+    /// <summary>Creation options for a discoverable passkey with user verification, as JSON.</summary>
+    internal static string RegistrationOptions(IFido2 fido2, Fido2User user, IEnumerable<byte[]> existing) =>
+        fido2.RequestNewCredential(new RequestNewCredentialParams
+        {
+            User = user,
+            ExcludeCredentials = existing.Select(id => new PublicKeyCredentialDescriptor(id)).ToList(),
+            AuthenticatorSelection = new AuthenticatorSelection
+            {
+                ResidentKey = ResidentKeyRequirement.Required,
+                UserVerification = UserVerificationRequirement.Required,
+            },
+            AttestationPreference = AttestationConveyancePreference.None,
+        }).ToJson();
+
+    internal static PasskeyCredential NewPasskey(RegisteredPublicKeyCredential r, Guid userId, string name, DateTimeOffset now) => new()
+    {
+        UserId = userId,
+        CredentialId = r.Id,
+        PublicKey = r.PublicKey,
+        SignCount = r.SignCount,
+        Name = name,
+        AaGuid = r.AaGuid,
+        BackupEligible = r.IsBackupEligible,
+        BackedUp = r.IsBackedUp,
+        CreatedAt = now,
+    };
+
+    internal static (UserSession Session, string Token) NewSession(User user, Guid passkeyId, PasskeyOptions o, DateTimeOffset now)
+    {
+        var session = new UserSession
+        {
+            UserId = user.Id,
+            PasskeyId = passkeyId,
+            Role = user.Role,
+            CreatedAt = now,
+            ExpiresAt = now.AddHours(Math.Clamp(o.SessionHours, 1, 168)),
+        };
+        var (token, hash) = SessionTokens.Create(session.Id);
+        session.SecretHash = hash;
+        return (session, token);
+    }
+
+    /// <summary>Sets the session's cookie and describes who it signs in. Call it once the session is saved.</summary>
+    internal static PasskeySignInDto SignedIn(HttpContext ctx, User user, UserSession session, string token)
+    {
+        ctx.Response.Cookies.Append(SessionTokens.CookieName, token, SessionTokens.CookieOptions(session.ExpiresAt));
+        return new PasskeySignInDto(SessionTokens.CsrfToken(token[(token.LastIndexOf('.') + 1)..]), session.ExpiresAt, new WhoAmIDto(
+            user.Id, user.Name, user.Role.ToString(), DtoMappings.Names(Permissions.For(user.Role)), WholeRole: true));
+    }
+
     /// <summary>
     /// The body as JSON, or null when it does not parse. Read here rather than bound by the framework,
     /// whose 400 for unparseable JSON would bypass the audited refusal.
@@ -260,7 +276,7 @@ public static class PasskeyEndpoints
         }
     }
 
-    private static bool TryRead<T>(JsonElement body, out string? handle, out T response) where T : class
+    internal static bool TryRead<T>(JsonElement body, out string? handle, out T response) where T : class
     {
         handle = null;
         response = null!;
@@ -281,7 +297,7 @@ public static class PasskeyEndpoints
         }
     }
 
-    private static IResult Ceremony(string handle, string optionsJson) =>
+    internal static IResult Ceremony(string handle, string optionsJson) =>
         Results.Text(new JsonObject { ["handle"] = handle, ["options"] = JsonNode.Parse(optionsJson) }.ToJsonString(),
             "application/json");
 

@@ -1,27 +1,28 @@
-# Runs the control-plane API (which manages Caddy as a child process) with a
-# persisted data volume. The proxy (80/443) is published on every interface and the
-# control API (8080, plain HTTP) on the host's loopback only; serve it further through
-# your own TLS or mutual-TLS edge.
+# The manual way to run it; install.sh at the repository's root is the short one (docs/install.md).
+# The proxy (80/443) is published on every interface and the console (8080, plain HTTP) on the
+# host's loopback only. With SSLRP_DOMAIN set, Caddy also serves the console at https://<domain>.
 
 services:
   controlplane:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: server/Dockerfile
     restart: unless-stopped
     ports:
       - "80:80"     # proxy HTTP (ACME challenges)
       - "443:443"   # proxy HTTPS
-      - "127.0.0.1:8080:8080" # control API, loopback only: publish it through your own TLS or mTLS edge
+      - "127.0.0.1:8080:8080" # the console and its API, loopback only
     environment:
-      # Provide the pepper and any secrets via the host environment or a secrets
-      # manager — do not bake them into the image.
-      Security__ApiKeyPepper: "${SSLRP_API_KEY_PEPPER:?set SSLRP_API_KEY_PEPPER}"
+      # Leave the pepper unset: the app makes one on its first start and keeps it in the volume.
+      # An installation from before that sets the value its API keys were made with, once.
+      Security__ApiKeyPepper: "${SSLRP_API_KEY_PEPPER:-}"
+      Console__Domain: "${SSLRP_DOMAIN:-}"
       Proxy__AcmeContactEmail: "${SSLRP_ACME_EMAIL:-}"
       # DNS-01 through Cloudflare: a token with Zone:Read and DNS:Edit. Caddy reads it from its environment.
       Proxy__CloudflareApiToken: "${SSLRP_CLOUDFLARE_API_TOKEN:-}"
       Security__CorsAllowedOrigins__0: "${SSLRP_SPA_ORIGIN:-}"
-      # Passkey sign-in: the UI's host and origin, such as proxy.example.com and https://proxy.example.com.
+      # Passkeys follow the console's address. Set these only when another edge serves it:
+      # its host and origin, such as proxy.example.com and https://proxy.example.com.
       Passkeys__RelyingPartyId: "${SSLRP_PASSKEY_RP_ID:-}"
       Passkeys__Origins__0: "${SSLRP_PASSKEY_ORIGIN:-}"
     volumes:

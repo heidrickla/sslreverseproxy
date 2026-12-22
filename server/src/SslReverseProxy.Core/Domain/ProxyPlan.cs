@@ -9,8 +9,12 @@ public sealed record CertificatePlan(string Domain, CertificateChallenge Challen
         c.Domain, c.Challenge, c.Source == CertificateSource.Manual, c.RenewFromSerial is not null);
 }
 
-/// <summary>Everything the proxy config is built from: the rules and the certificate rows.</summary>
-public sealed record ProxyPlan(IReadOnlyCollection<ProxyRule> Rules, IReadOnlyCollection<CertificatePlan> Certificates)
+/// <summary>
+/// Everything the proxy config is built from: the rules, the certificate rows, the host this console is served on
+/// (null when Caddy does not serve it) and the ACME email given at setup.
+/// </summary>
+public sealed record ProxyPlan(IReadOnlyCollection<ProxyRule> Rules, IReadOnlyCollection<CertificatePlan> Certificates,
+    string? ConsoleHost = null, string? AcmeEmail = null)
 {
     public ProxyPlan(IReadOnlyCollection<ProxyRule> rules) : this(rules, []) { }
 

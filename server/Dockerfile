@@ -1,6 +1,7 @@
-# Bundles the control-plane API with the Caddy binary in one image. The API owns
-# the Caddy child process (start/stop) and talks to it over the loopback admin
-# API — matching CaddyProxyController's model.
+# One image: the control-plane API, the web pages it serves, and the Caddy binary it runs as a
+# child process and configures over the loopback admin API. Build it from the repository's root:
+#   docker build -f server/Dockerfile .
+# Image names are written in full for Podman, which assumes no registry.
 
 # Caddy, the caddy-ratelimit plugin that per-rule rate limits need, and the
 # Cloudflare DNS provider for DNS-01 challenges. CI reads these pins from here,
@@ -9,18 +10,26 @@ ARG CADDY_VERSION=2.11.7
 ARG CADDY_RATELIMIT=5625512f24f6f59d6f64fb3aafe5eecff0b286db
 ARG CADDY_CLOUDFLARE=v0.2.4
 
-FROM caddy:${CADDY_VERSION}-builder AS caddy
+FROM docker.io/library/caddy:${CADDY_VERSION}-builder AS caddy
 ARG CADDY_VERSION
 ARG CADDY_RATELIMIT
 ARG CADDY_CLOUDFLARE
-RUN xcaddy build v${CADDY_VERSION} \
+# The base image sets CADDY_VERSION=v... itself, which Docker without BuildKit puts above the ARG.
+RUN xcaddy build "v${CADDY_VERSION#v}" \
     --with github.com/mholt/caddy-ratelimit@${CADDY_RATELIMIT} \
     --with github.com/caddy-dns/cloudflare@${CADDY_CLOUDFLARE} \
     --output /usr/bin/caddy
 
+FROM docker.io/oven/bun:1.4.3 AS pages
+WORKDIR /src
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun run build
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY . .
+COPY server/ .
 RUN dotnet restore src/SslReverseProxy.Api/SslReverseProxy.Api.csproj
 RUN dotnet publish src/SslReverseProxy.Api/SslReverseProxy.Api.csproj -c Release -o /app --no-restore
 
@@ -39,8 +48,9 @@ COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 RUN setcap cap_net_bind_service=+ep /usr/bin/caddy
 
 COPY --from=build /app .
+COPY --from=pages /src/dist ./wwwroot
 
-# Persisted data (SQLite DB + generated proxy config + Caddy's cert store), owned by the app user.
+# Persisted data (the database, its API-key pepper, the proxy config and Caddy's certificates), owned by the app user.
 RUN mkdir -p /data && chown "$APP_UID" /data
 VOLUME /data
 ENV ASPNETCORE_ENVIRONMENT=Production \
@@ -49,7 +59,7 @@ ENV ASPNETCORE_ENVIRONMENT=Production \
     Proxy__ConfigDirectory=/data/proxy-config \
     XDG_DATA_HOME=/data
 
-# 8080 = control API; 80/443 = the proxy (Caddy, started by the API).
+# 8080 = the console and its API; 80/443 = the proxy (Caddy, started by the API).
 EXPOSE 8080 80 443
 
 USER $APP_UID

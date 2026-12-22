@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using SslReverseProxy.Api.Alerts;
+using SslReverseProxy.Api;
 using SslReverseProxy.Api.Auth;
 using SslReverseProxy.Api.Contracts;
 using SslReverseProxy.Api.Endpoints;
@@ -19,6 +20,13 @@ using SslReverseProxy.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Run beside the service, on its host, to make a setup link; see SetupLinkCommand.
+if (args is [SetupLinkCommand.Name])
+{
+    Environment.ExitCode = await SetupLinkCommand.RunAsync(builder.Configuration);
+    return;
+}
+
 var securityOptions = builder.Configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>()
     ?? new SecurityOptions();
 if (securityOptions.StateChangeSeconds is < 1 or > SecurityOptions.MaxStateChangeSeconds)
@@ -26,9 +34,12 @@ if (securityOptions.StateChangeSeconds is < 1 or > SecurityOptions.MaxStateChang
         $"Security:StateChangeSeconds is {securityOptions.StateChangeSeconds}; it must be from 1 to {SecurityOptions.MaxStateChangeSeconds}.");
 builder.Services.AddSingleton(securityOptions);
 
+var consoleSettings = builder.Configuration.GetSection(ConsoleSettings.SectionName).Get<ConsoleSettings>()
+    ?? new ConsoleSettings();
+builder.Services.AddSingleton(consoleSettings);
+
 var passkeyOptions = builder.Configuration.GetSection(PasskeyOptions.SectionName).Get<PasskeyOptions>()
     ?? new PasskeyOptions();
-builder.Services.Configure<PasskeyOptions>(builder.Configuration.GetSection(PasskeyOptions.SectionName));
 
 // Optional mutual TLS: ask Kestrel to request/require a client certificate.
 builder.WebHost.ConfigureKestrel(k =>
@@ -58,12 +69,8 @@ builder.Services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHand
 builder.Services.AddSingleton<IAuthorizationHandler, WholeRoleAuthorizationHandler>();
 
 builder.Services.AddSingleton<PasskeyChallenges>();
-builder.Services.AddSingleton<IFido2>(_ => new Fido2(new Fido2Configuration
-{
-    RPID = passkeyOptions.RelyingPartyId?.Trim() ?? "localhost",
-    RPName = passkeyOptions.RelyingPartyName,
-    Origins = passkeyOptions.AllowedOrigins,
-}));
+builder.Services.AddSingleton(new PasskeyHost(passkeyOptions));
+builder.Services.AddTransient<IFido2>(sp => sp.GetRequiredService<PasskeyHost>().Fido2);
 
 builder.Services.AddSingleton<AlertDispatcher>();
 builder.Services.AddSingleton<IAlertSink>(sp => sp.GetRequiredService<AlertDispatcher>());
@@ -77,6 +84,8 @@ builder.Services.AddSingleton<ICertificateChecks>(sp => sp.GetRequiredService<Ce
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateMonitor>());
 builder.Services.AddSingleton<ApiKeyExpiryMonitor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ApiKeyExpiryMonitor>());
+if (builder.Environment.IsProduction())
+    builder.Services.AddHostedService<ProxyLauncher>();
 
 builder.Services.AddAuthentication(ApiKeyDefaults.Scheme)
     .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(ApiKeyDefaults.Scheme, _ => { });
@@ -114,6 +123,7 @@ builder.Services.AddRateLimiter(options =>
     });
     options.AddPolicy(PasskeyEndpoints.OptionsLimit, ctx => PerIp(ctx, passkeyOptions.OptionsPerMinute));
     options.AddPolicy(PasskeyEndpoints.SignInLimit, ctx => PerIp(ctx, passkeyOptions.SignInsPerMinute));
+    options.AddPolicy(SetupEndpoints.Limit, ctx => PerIp(ctx, SetupEndpoints.RequestsPerMinute));
 
     static RateLimitPartition<string> PerIp(HttpContext ctx, int perMinute) =>
         RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -125,13 +135,17 @@ builder.Services.AddRateLimiter(options =>
             });
 });
 
-// Trust X-Forwarded-* only from configured proxies so the real client IP (used
-// by the rate limiter and audit log) can't be spoofed by clients.
+// Trust X-Forwarded-* only from configured proxies, and from Caddy on this host's
+// loopback, so the real client IP (used by the rate limiter and audit log) can't be
+// spoofed by clients. Each hop is checked, so no limit on their number is needed.
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     o.KnownProxies.Clear();
     o.KnownIPNetworks.Clear();
+    o.ForwardLimit = null;
+    o.KnownProxies.Add(IPAddress.Loopback);
+    o.KnownProxies.Add(IPAddress.IPv6Loopback);
     foreach (var proxy in securityOptions.TrustedProxies)
     {
         if (proxy.Contains('/'))
@@ -150,17 +164,6 @@ builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer(OpenApiDescription.Describe));
 
 var app = builder.Build();
-
-// Production does not start without a usable pepper: keys hashed without one are only salted.
-if (app.Environment.IsProduction())
-{
-    if (SecurityOptions.PepperRefusal(securityOptions.ApiKeyPepper) is { } refusal)
-        throw new InvalidOperationException(refusal);
-    if (SecurityOptions.PepperIsShort(securityOptions.ApiKeyPepper!))
-        app.Logger.LogWarning(
-            "Security:ApiKeyPepper is shorter than {Bytes} bytes. A new pepper invalidates every API key, so rotate it with the keys.",
-            SecurityOptions.PepperBytes);
-}
 
 app.UseForwardedHeaders();
 
@@ -182,6 +185,7 @@ if (!app.Environment.IsDevelopment())
 
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseWhen(ControlPlane, b => b.UseMiddleware<ClientCertificateMiddleware>()); // enforces mTLS when enabled
+app.UseWebPages(); // built into the container image; a dev server serves them otherwise
 app.UseRateLimiter();
 app.UseCors();
 app.UseMiddleware<RequestGateMiddleware>();
@@ -199,17 +203,26 @@ app.MapCertificateEndpoints();
 app.MapBackupEndpoints();
 app.MapAlertEndpoints();
 app.MapPasskeyEndpoints();
+app.MapSetupEndpoints();
 app.MapSignInEndpoints();
+
+await DbBootstrapper.InitializeAsync(app.Services);
+if (app.Environment.IsProduction())
+    await DbBootstrapper.SettleProductionAsync(app.Services);
+using (var scope = app.Services.CreateScope())
+{
+    var (origin, warning) = await consoleSettings.ApplyAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    if (warning is not null) app.Logger.LogError("{Warning}", warning);
+    app.Services.GetRequiredService<PasskeyHost>().Use(origin);
+}
 
 // Seed:Demo fills a new Development database with sample data, for screenshots and the browser smoke test.
 var seedDemo = app.Configuration.GetValue<bool>("Seed:Demo");
-if (seedDemo && !app.Environment.IsDevelopment())
-{
+if (app.Environment.IsDevelopment())
+    await DbBootstrapper.SeedDevelopmentAsync(app.Services,
+        seedDemo ? app.Configuration["Seed:DemoUpstreamBase"] ?? "http://127.0.0.1:5195" : null);
+else if (seedDemo)
     app.Logger.LogWarning("Seed:Demo is ignored outside Development.");
-    seedDemo = false;
-}
-await DbBootstrapper.InitializeAsync(app.Services,
-    seedDemo ? app.Configuration["Seed:DemoUpstreamBase"] ?? "http://127.0.0.1:5195" : null);
 
 app.Run();
 

@@ -204,19 +204,19 @@ public class SignInConflictTests
     public void AHost_HasOneSignInCallback()
     {
         var a = R(SignInProviders.OAuth2Proxy, prefix: "/a");
-        Assert.Empty(RoutePath.Conflicts([a, R(SignInProviders.OAuth2Proxy, prefix: "/b")]));
-        Assert.Empty(RoutePath.Conflicts([a, R(SignInProviders.Authelia, "http://other:9091", "/b"), R(SignInProviders.CloudflareAccess, prefix: "/c")]));
-        Assert.Empty(RoutePath.Conflicts([a, R(SignInProviders.Authentik, "http://other:9000", domain: "b.example.com")]));
+        Assert.Empty(RoutePath.Conflicts([a, R(SignInProviders.OAuth2Proxy, prefix: "/b")], null));
+        Assert.Empty(RoutePath.Conflicts([a, R(SignInProviders.Authelia, "http://other:9091", "/b"), R(SignInProviders.CloudflareAccess, prefix: "/c")], null));
+        Assert.Empty(RoutePath.Conflicts([a, R(SignInProviders.Authentik, "http://other:9000", domain: "b.example.com")], null));
 
         var otherVerifier = R(SignInProviders.OAuth2Proxy, "http://other:4180", "/b");
-        Assert.Contains("one sign-in callback", Assert.Single(RoutePath.Conflicts([a, otherVerifier])));
-        Assert.Contains("one sign-in callback", RoutePath.ConflictWith(otherVerifier, [a]));
+        Assert.Contains("one sign-in callback", Assert.Single(RoutePath.Conflicts([a, otherVerifier], null)));
+        Assert.Contains("one sign-in callback", RoutePath.ConflictWith(otherVerifier, [a], null));
         var authentik = R(SignInProviders.Authentik, prefix: "/b");
-        Assert.Contains("one sign-in callback", RoutePath.ConflictWith(authentik, [a]));
+        Assert.Contains("one sign-in callback", RoutePath.ConflictWith(authentik, [a], null));
 
         otherVerifier.Enabled = false;
-        Assert.Empty(RoutePath.Conflicts([a, otherVerifier]));
-        Assert.Null(RoutePath.ConflictWith(otherVerifier, [a]));
+        Assert.Empty(RoutePath.Conflicts([a, otherVerifier], null));
+        Assert.Null(RoutePath.ConflictWith(otherVerifier, [a], null));
     }
 
     [Theory]
@@ -228,9 +228,9 @@ public class SignInConflictTests
     {
         var signIn = R(SignInProviders.OAuth2Proxy);
         var other = new ProxyRule { Domain = "a.example.com", UpstreamUrl = "http://10.0.0.6", Enabled = true, EnableTls = false, PathPrefix = prefix };
-        Assert.Equal(refused, RoutePath.Conflicts([signIn, other]).Any());
-        Assert.Equal(refused, RoutePath.ConflictWith(other, [signIn]) is not null);
-        Assert.Equal(refused, RoutePath.ConflictWith(signIn, [other]) is not null);
+        Assert.Equal(refused, RoutePath.Conflicts([signIn, other], null).Any());
+        Assert.Equal(refused, RoutePath.ConflictWith(other, [signIn], null) is not null);
+        Assert.Equal(refused, RoutePath.ConflictWith(signIn, [other], null) is not null);
     }
 }
 

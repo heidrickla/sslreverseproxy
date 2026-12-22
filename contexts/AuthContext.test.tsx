@@ -6,7 +6,7 @@ import { ApiError, csrfStore } from '../services/apiClient';
 const KEY = 'sslrp-api-key';
 const mocks = vi.hoisted(() => ({
   bootstrapKey: vi.fn(), whoami: vi.fn(), methods: vi.fn(), session: vi.fn(),
-  passkeyOptions: vi.fn(), passkeySignIn: vi.fn(), logout: vi.fn(), getPasskey: vi.fn(),
+  passkeyOptions: vi.fn(), passkeySignIn: vi.fn(), logout: vi.fn(), getPasskey: vi.fn(), setupNeeded: vi.fn(),
 }));
 
 vi.mock('../services/apiClient', async (importOriginal) => {
@@ -14,7 +14,7 @@ vi.mock('../services/apiClient', async (importOriginal) => {
   return {
     ...real,
     api: {
-      ...real.api, bootstrapKey: mocks.bootstrapKey, whoami: mocks.whoami,
+      ...real.api, setup: { ...real.api.setup, needed: mocks.setupNeeded }, bootstrapKey: mocks.bootstrapKey, whoami: mocks.whoami,
       auth: {
         methods: mocks.methods, session: mocks.session, passkeyOptions: mocks.passkeyOptions,
         passkeySignIn: mocks.passkeySignIn, logout: mocks.logout,
@@ -70,6 +70,7 @@ beforeEach(() => {
   sessionStorage.clear();
   csrfStore.clear();
   mocks.whoami.mockResolvedValue({ userId: 'u1', name: 'Bootstrap Admin', role: 'Admin', permissions: [] });
+  mocks.setupNeeded.mockResolvedValue({ needed: false });
   mocks.methods.mockResolvedValue({ passkeys: false });
   mocks.session.mockRejectedValue(new ApiError(401, 'Unauthorized'));
 });

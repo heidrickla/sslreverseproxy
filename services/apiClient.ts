@@ -159,7 +159,7 @@ export interface WhoAmI {
   userId: string | null; name: string; role: string; permissions: string[]; wholeRole: boolean;
   key?: { id: string; name: string; expiresAt: string | null; scopes: string[] | null } | null;
 }
-/** `userRole`: the owner's current role. Null `scopes`: the bootstrap key, or one issued before full access was stored as a list; it follows its owner's role. */
+/** `userRole`: the owner's current role. Null `scopes`: the recovery or bootstrap key, or one issued before full access was stored as a list; it follows its owner's role. */
 export interface ApiKey {
   id: string; name: string; prefix: string; userId: string; userName: string; userRole: string; createdAt: string;
   expiresAt: string | null; revokedAt: string | null; lastUsedAt: string | null; scopes: string[] | null;
@@ -177,6 +177,10 @@ export interface ApiKeyGrant { lifetimeDays?: number; expiresAt?: string; scopes
 /** A WebAuthn ceremony: `options` go to the browser, `handle` comes back with its answer. */
 export interface PasskeyCeremony<T> { handle: string; options: T; }
 export interface PasskeySignIn { csrfToken: string; expiresAt: string; user: WhoAmI; }
+/** First run. `origin` is the console's address, null until chosen; `fixed` when the installation's configuration sets it. */
+export interface SetupState { origin: string | null; fixed: boolean; certificateReady: boolean; certificateError: string | null; }
+/** `recoveryKey` is shown this once. */
+export interface SetupDone { signIn: PasskeySignIn; recoveryKey: string; }
 export interface PasskeySession { csrfToken: string; expiresAt: string; }
 export interface Passkey { id: string; name: string; createdAt: string; lastUsedAt: string | null; backedUp: boolean; }
 export interface ProxyValidation { valid: boolean; issues: string[]; engineValidated: boolean; }
@@ -330,6 +334,18 @@ export const api = {
       request<PasskeySignIn>('POST', '/api/auth/passkey', { handle, response }),
     session: () => request<PasskeySession>('GET', '/api/auth/session'),
     logout: () => request<void>('POST', '/api/auth/logout'),
+  },
+
+  // Creates the first administrator. Every call but `needed` carries the one-time code from the setup link.
+  setup: {
+    needed: () => request<{ needed: boolean }>('GET', '/api/setup'),
+    state: (code: string) => request<SetupState>('POST', '/api/setup/state', { code }),
+    address: (code: string, domain: string | null, email: string | null) =>
+      request<SetupState>('POST', '/api/setup/address', { code, domain, email }),
+    passkey: (code: string, name: string) =>
+      request<PasskeyCeremony<CreationOptionsJson>>('POST', '/api/setup/passkey', { code, name }),
+    administrator: (code: string, handle: string, response: unknown) =>
+      request<SetupDone>('POST', '/api/setup/administrator', { code, handle, response }),
   },
 
   // The signed-in user's own passkeys.

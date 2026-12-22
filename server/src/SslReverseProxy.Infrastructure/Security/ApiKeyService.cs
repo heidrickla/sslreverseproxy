@@ -22,12 +22,14 @@ public sealed class ApiKeyService : IApiKeyService
 
     private readonly AppDbContext _db;
     private readonly IApiKeyHasher _hasher;
+    private readonly ApiKeyPepper _pepper;
     private readonly TimeProvider _clock;
 
-    public ApiKeyService(AppDbContext db, IApiKeyHasher hasher, TimeProvider clock)
+    public ApiKeyService(AppDbContext db, IApiKeyHasher hasher, ApiKeyPepper pepper, TimeProvider clock)
     {
         _db = db;
         _hasher = hasher;
+        _pepper = pepper;
         _clock = clock;
     }
 
@@ -93,6 +95,7 @@ public sealed class ApiKeyService : IApiKeyService
         }
 
         var ok = _hasher.Verify(secret, key.SecretHash, key.Salt, key.Iterations);
+        if (ok) _pepper.Proven();
         if (!ok || !key.IsActive(now) || key.User is null || !key.User.IsActive)
             return null;
 

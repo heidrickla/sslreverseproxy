@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SslReverseProxy.Api.Auth;
@@ -84,11 +85,11 @@ public static class ProxyEndpoints
             ICertificateChecks certificates, ICurrentPrincipal me, HttpContext ctx) =>
         {
             using var change = await changes.EnterAsync(ctx.RequestAborted);
-            var status = await change.StartAsync(ctx.RequestAborted);
+            await SetStoppedAsync(db, false, ctx.RequestAborted);
+            var plan = await db.LoadProxyPlanAsync(ctx.RequestAborted);
+            var status = await change.StartAsync(plan, ctx.RequestAborted);
             if (status.State == ProxyState.Running)
             {
-                var plan = await db.LoadProxyPlanAsync(ctx.RequestAborted);
-                status = await change.ApplyAsync(plan, ctx.RequestAborted);
                 await CaptureSnapshotAsync(db, proxy, plan, me.Name, "start", ctx.RequestAborted);
                 certificates.RequestCheck();
             }
@@ -99,9 +100,14 @@ public static class ProxyEndpoints
         }).RequireAuthorization(AuthorizationSetup.PolicyName(Permission.ProxyControl));
 
         group.MapPost("/stop", async (
-            ProxyChanges changes, IAuditLog audit, IEventStream events, ICurrentPrincipal me, HttpContext ctx) =>
+            ProxyChanges changes, AppDbContext db, IAuditLog audit, IEventStream events, ICurrentPrincipal me, HttpContext ctx) =>
         {
             using var change = await changes.EnterAsync(ctx.RequestAborted);
+            if (await db.ConsoleHostAsync(ctx.RequestAborted) is { } console)
+                return Results.Problem(title: "The proxy also serves this console",
+                    detail: $"Stopping it would take https://{console} offline. Disable the rules and reload instead.",
+                    statusCode: StatusCodes.Status409Conflict);
+            await SetStoppedAsync(db, true, ctx.RequestAborted);
             var status = await change.StopAsync(ctx.RequestAborted);
             await audit.AuditAsync(me, ctx, "Proxy Stop", "Proxy", status.Engine,
                 success: status.State is ProxyState.Stopped, details: status.Message);
@@ -163,6 +169,10 @@ public static class ProxyEndpoints
             if (req.PreviewDigest is { } digest
                 && ConfigDiff.Digest(await proxy.GetRunningConfigJsonAsync(ctx.RequestAborted), snap.ConfigJson) != digest)
                 return StalePreview();
+            if (await db.ConsoleHostAsync(ctx.RequestAborted) is { } console && !ServesConsole(snap.ConfigJson, console))
+                return Results.Problem(title: "The snapshot does not serve this console",
+                    detail: $"It was taken before the console was at https://{console}, and rolling back to it would take the console offline.",
+                    statusCode: StatusCodes.Status409Conflict);
             var status = await change.ApplyRawAsync(snap.ConfigJson, ctx.RequestAborted);
             var ok = status.State == ProxyState.Running;
             if (ok)
@@ -185,6 +195,16 @@ public static class ProxyEndpoints
         }).RequireAuthorization(AuthorizationSetup.PolicyName(Permission.ProxyControl));
 
         return app;
+    }
+
+    private static bool ServesConsole(string configJson, string host) =>
+        JsonNode.Parse(configJson) is JsonObject config && CaddyConfigBuilder.ServesConsole(config, host);
+
+    // A restart starts the proxy again unless it was stopped here.
+    private static async Task SetStoppedAsync(AppDbContext db, bool stopped, CancellationToken ct)
+    {
+        (await db.Instance.SingleAsync(ct)).ProxyStopped = stopped;
+        await db.SaveChangesAsync(ct);
     }
 
     private static async Task CaptureSnapshotAsync(

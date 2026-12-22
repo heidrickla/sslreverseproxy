@@ -8,23 +8,42 @@ using SslReverseProxy.Infrastructure.Security;
 namespace SslReverseProxy.Infrastructure.Persistence;
 
 /// <summary>
-/// Ensures the database exists and seeds a single bootstrap admin + API key on
-/// first run. The plaintext token is written to the log exactly once so the
-/// operator can capture it; it is never stored or recoverable afterward.
-/// A non-null <c>demoUpstreamBase</c> also fills the new database with
-/// <see cref="DemoSeeder"/> data.
+/// Brings the database up to date at start. In Production it settles the API-key pepper, and an installation
+/// with no user yet waits for its first administrator to come with a setup code (<see cref="SetupCode"/>).
 /// </summary>
 public static class DbBootstrapper
 {
-    public static async Task InitializeAsync(IServiceProvider services, string? demoUpstreamBase = null, CancellationToken ct = default)
+    public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DbBootstrapper");
-
         await db.Database.MigrateAsync(ct);
         await InstanceIdentity.GetAsync(db, scope.ServiceProvider.GetRequiredService<TimeProvider>(), ct);
+    }
 
+    public static async Task SettleProductionAsync(IServiceProvider services, CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var logger = Logger(scope);
+        var pepper = scope.ServiceProvider.GetRequiredService<ApiKeyPepper>();
+        if (pepper.Settle(keysExist: await db.ApiKeys.AnyAsync(ct)) is { } warning)
+            logger.LogWarning("{Warning}", warning);
+        if (pepper.IsShort)
+            logger.LogWarning("The API-key pepper is shorter than {Bytes} bytes. A new one would invalidate every API key.", ApiKeyPepper.Bytes);
+        if (!await db.Users.AnyAsync(ct))
+            logger.LogWarning("This installation has no administrator yet. Make a one-time setup link with: ./install.sh link");
+    }
+
+    /// <summary>
+    /// Development only: seeds an admin with an API key in a database that has no user. The key is written to the log
+    /// once and offered to the local dev UI. A non-null <paramref name="demoUpstreamBase"/> adds <see cref="DemoSeeder"/> data.
+    /// </summary>
+    public static async Task SeedDevelopmentAsync(IServiceProvider services, string? demoUpstreamBase, CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var logger = Logger(scope);
         if (await db.Users.AnyAsync(ct))
             return;
 
@@ -57,4 +76,7 @@ public static class DbBootstrapper
             logger.LogInformation("Seeded demo data with upstreams at {UpstreamBase}.", demoUpstreamBase);
         }
     }
+
+    private static ILogger Logger(IServiceScope scope) =>
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DbBootstrapper");
 }

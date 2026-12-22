@@ -166,7 +166,7 @@ public sealed record PasskeyDto(Guid Id, string Name, DateTimeOffset CreatedAt, 
 public sealed record AlertDeliveryDto(string Target, bool Delivered, int? Status, string? Error, int Attempts);
 public sealed record UserDto(Guid Id, string Name, string Email, string Role, bool IsActive, DateTimeOffset? LastSeenAt);
 /// <summary>
-/// UserRole is the owner's current role. Null Scopes: the bootstrap key, or a key issued before full access was
+/// UserRole is the owner's current role. Null Scopes: the recovery or bootstrap key, or a key issued before full access was
 /// stored as a list; it follows its owner's role.
 /// </summary>
 public sealed record ApiKeyDto(Guid Id, string Name, string Prefix, Guid UserId, string UserName, string UserRole, DateTimeOffset CreatedAt,

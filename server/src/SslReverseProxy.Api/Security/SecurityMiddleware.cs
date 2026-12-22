@@ -3,6 +3,9 @@ namespace SslReverseProxy.Api.Security;
 /// <summary>Adds hardening response headers to every response.</summary>
 public sealed class SecurityHeadersMiddleware
 {
+    /// <summary>What a page's own &lt;meta&gt; policy (config/csp.ts) cannot carry, and what must hold without it.</summary>
+    public const string PagePolicy = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'";
+
     private readonly RequestDelegate _next;
     public SecurityHeadersMiddleware(RequestDelegate next) => _next = next;
 
@@ -14,7 +17,7 @@ public sealed class SecurityHeadersMiddleware
         h["Referrer-Policy"] = "no-referrer";
         h["Cross-Origin-Opener-Policy"] = "same-origin";
         h["Cross-Origin-Resource-Policy"] = "same-origin";
-        // This API returns JSON only; lock the CSP down hard.
+        // The API returns JSON only; the pages replace this with PagePolicy.
         h["Content-Security-Policy"] =
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
         h.Remove("Server");
@@ -25,37 +28,14 @@ public sealed class SecurityHeadersMiddleware
 public sealed class SecurityOptions
 {
     public const string SectionName = "Security";
-    public string? ApiKeyPepper { get; set; }
-
-    /// <summary>The length of a generated pepper (<c>openssl rand -base64 32</c>).</summary>
-    public const int PepperBytes = 32;
-
-    /// <summary>Why Production refuses to start with this pepper, or null when it can.</summary>
-    public static string? PepperRefusal(string? pepper)
-    {
-        if (string.IsNullOrWhiteSpace(pepper))
-            return "Security:ApiKeyPepper is not set. Set a random base64 pepper (openssl rand -base64 32) through the environment or user-secrets.";
-        try
-        {
-            Convert.FromBase64String(pepper);
-            return null;
-        }
-        catch (FormatException)
-        {
-            return "Security:ApiKeyPepper is not base64. Set a random base64 pepper (openssl rand -base64 32).";
-        }
-    }
-
-    /// <summary>True for a valid pepper shorter than <see cref="PepperBytes"/>; changing it invalidates every API key.</summary>
-    public static bool PepperIsShort(string pepper) => Convert.FromBase64String(pepper).Length < PepperBytes;
     public bool RequireMutualTls { get; set; }
     /// <summary>Allowed client-certificate thumbprints (SHA-256, hex) when mTLS is required.</summary>
     public string[] AllowedClientCertificateThumbprints { get; set; } = Array.Empty<string>();
     public string[] CorsAllowedOrigins { get; set; } = Array.Empty<string>();
     /// <summary>
     /// Reverse proxies whose X-Forwarded-* headers are trusted (IP or CIDR). Only
-    /// these sources may set the client IP the rate limiter and audit log record;
-    /// leaving it empty trusts only loopback.
+    /// these sources, and Caddy on this host's loopback, may set the client IP the
+    /// rate limiter and audit log record.
     /// </summary>
     public string[] TrustedProxies { get; set; } = Array.Empty<string>();
 

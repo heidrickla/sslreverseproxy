@@ -191,9 +191,9 @@ public class PathRouteStructuralValidationTests
         var rule = Rule("a.example.com", "/api");
         var parked = Rule("a.example.com", "/api");
         parked.Enabled = false;
-        Assert.Null(RoutePath.ConflictWith(rule, [rule, parked, Rule("a.example.com", "/web")]));
-        Assert.Null(RoutePath.ConflictWith(parked, [rule]));
-        Assert.NotNull(RoutePath.ConflictWith(rule, [Rule("A.EXAMPLE.COM", "/API")]));
+        Assert.Null(RoutePath.ConflictWith(rule, [rule, parked, Rule("a.example.com", "/web")], null));
+        Assert.Null(RoutePath.ConflictWith(parked, [rule], null));
+        Assert.NotNull(RoutePath.ConflictWith(rule, [Rule("A.EXAMPLE.COM", "/API")], null));
     }
 }
 

@@ -22,13 +22,14 @@ Caddy's config is built from the rules, certificate rows and renewal marks. `Pro
 | Concern | Control |
 | --- | --- |
 | Authentication | API key in `X-Api-Key` or `Authorization: Bearer`, or a passkey session. Optional mutual TLS pinned to allow-listed client-certificate thumbprints. A request carrying both an API key and a session cookie is refused. |
-| Passkey sessions | WebAuthn ([fido2-net-lib](https://github.com/passwordless-lib/fido2-net-lib)) with discoverable credentials and user verification required. Sign-in sets an HttpOnly, Secure, SameSite=Strict `__Host-sslrp-session` cookie; the database holds the secret's SHA-256 only. Every request rechecks the session: unexpired, not revoked, the user active and in the role the session started with. Sign-out, a role change, deactivation or removing the passkey ends it. Unsafe methods need an `Origin` listed in `Passkeys:Origins` and the session's CSRF token (an HMAC of the secret) in `X-CSRF-Token`. |
+| Passkey sessions | WebAuthn ([fido2-net-lib](https://github.com/passwordless-lib/fido2-net-lib)) with discoverable credentials and user verification required. Sign-in sets an HttpOnly, Secure, SameSite=Strict `__Host-sslrp-session` cookie; the database holds the secret's SHA-256 only. Every request rechecks the session: unexpired, not revoked, the user active and in the role the session started with. Sign-out, a role change, deactivation or removing the passkey ends it. Unsafe methods need the console's own `Origin` (or one listed in `Passkeys:Origins`) and the session's CSRF token (an HMAC of the secret) in `X-CSRF-Token`. |
 | API-key storage | PBKDF2-SHA256 hash, per-key salt and server pepper only. Plaintext shown once at creation. Constant-time verification. |
 | Per-rule sign-in | Forward auth to Authelia, Authentik or oauth2-proxy, or a Cloudflare Access token checked by this service. Identity headers reach the upstream only from the provider's answer. |
 | Authorization | Deny-by-default. Every endpoint requires a permission; roles map to permissions server-side (`Core/Security/Permissions.cs`). An API key's scopes narrow its owner's current role, checked on every request. |
 | Request order | State-changing requests run one at a time, from before authentication through the effect and its audit row: every method but GET, HEAD and OPTIONS, plus backup export, `GET /api/instance` and the bootstrap-key claim. Reads and the event stream run beside them. A request's body is read before its turn, up to 1 MiB or the endpoint's declared limit (backup import 2 MiB), and its response sent after it. A turn ends at `Security:StateChangeSeconds` with 503 once any database write under way finishes; the request then cannot write or commit. A request outside this order cannot write to the database, apart from authentication recording a key's use or ending a stale session. |
 | SSRF | Every upstream and sign-in verifier is validated server-side (`ProxyTargetValidator`): http(s) only, cloud-metadata and link-local blocked, private and loopback gated by policy. A host name is resolved (3 s limit) and every address it resolves to is checked; `localhost` and `*.localhost` are loopback. Health probes resolve again at connect time, dial only addresses the policy allows (`GuardedConnect`), and follow no redirects. |
-| Transport | HSTS and HTTPS redirect in Production; security headers and a JSON-only CSP on every response. |
+| First run | `POST /api/setup/*` creates the first administrator for the holder of a one-time code made on the host. See [SECURITY.md](../SECURITY.md). |
+| Transport | HSTS and HTTPS redirect in Production; security headers on every response, with a JSON-only CSP for the API. |
 | Abuse | Per-IP fixed-window rate limit, `Security:RequestsPerMinute` (100). Anonymous passkey ceremonies have their own per-IP limits. Each pending ceremony lasts 2 minutes; at most 1000 sign-ins and, separately, 100 registrations are pending, and a new one past either limit replaces the oldest of its kind. |
 | Audit | Append-only log of every control and mutation action (actor, action, target, source IP). |
 | Secrets | Pepper, Cloudflare token, alert target URLs and tokens, client-certificate thumbprints and ACME email from configuration, user-secrets or environment. The Cloudflare token stays on the server: the UI asks only which validation methods are available. Configured secret values are masked in Caddy's forwarded output, `/load` errors and validation issues, and a rollback config holding one is refused. Alert URLs and tokens are never returned by the API or logged. |
@@ -41,14 +42,16 @@ Caddy's config is built from the rules, certificate rows and renewal marks. `Pro
 | Key | Meaning |
 | --- | --- |
 | `ConnectionStrings:AppDb` | SQLite connection string. |
-| `Security:ApiKeyPepper` | Base64 pepper mixed into key hashing. Set through secrets. |
+| `Security:ApiKeyPepper` | Base64 pepper mixed into key hashing. Production needs none: it makes one on the first start and keeps it in `<database>.pepper`, and that file wins over this setting. A database with API keys and no such file needs the value the keys were made with; it is written to the file once a key has been accepted with it. |
+| `Console:Domain` | The name Caddy serves the console on, such as `proxy.example.com`. Overrides the address chosen in setup. |
+| `Console:Port` | The port on this computer the console is published on, for `http://localhost` (8080). |
 | `Security:RequireMutualTls`, `Security:AllowedClientCertificateThumbprints` | Require and pin client certificates. |
 | `Security:CorsAllowedOrigins` | SPA origins; empty allows no cross-origin access. |
-| `Security:TrustedProxies` | Proxies in front of the control API whose `X-Forwarded-For` is honoured. |
+| `Security:TrustedProxies` | Proxies in front of the control API whose `X-Forwarded-For` is honoured, besides loopback, where Caddy is. |
 | `Security:RequestsPerMinute` | Requests one client IP may make in a minute before it gets 429 (100). |
 | `Security:StateChangeSeconds` | Seconds a state-changing request's turn lasts before it is stopped with 503 (120; 1 to 86400, checked at startup). |
 | `Proxy:CaddyPath`, `Proxy:AdminEndpoint` | Caddy binary and its admin endpoint (loopback). |
-| `Proxy:AcmeContactEmail`, `Proxy:UseAcmeStaging` | ACME account email and Let's Encrypt staging. |
+| `Proxy:AcmeContactEmail`, `Proxy:UseAcmeStaging` | ACME account email (over the one given in setup) and Let's Encrypt staging. |
 | `Proxy:CertificateIssuer` | `acme` (default: Let's Encrypt with `AcmeContactEmail` or `UseAcmeStaging`, Caddy's default issuers with neither) or `internal` (Caddy's own CA; its root is not installed in the host trust store). |
 | `Proxy:CloudflareApiToken` | Cloudflare API token for DNS-01, with Zone:Read and DNS:Edit on the zones. Caddy reads it from its environment; configs hold `{env.SSLRP_CLOUDFLARE_API_TOKEN}`. A value in a shape Cloudflare does not issue keeps DNS-01 names out of the config, and their rows show why. |
 | `Proxy:DnsChallengeResolvers` | Resolvers Caddy asks to see a DNS-01 record, comma-separated `host:port`. Empty uses the system's. |
@@ -68,7 +71,7 @@ Caddy's config is built from the rules, certificate rows and renewal marks. `Pro
 | `Proxy:CloudflareAccessCertsUrl` | Where a team's signing keys are read, `{team}` standing for the team domain (`https://{team}/cdn-cgi/access/certs`). |
 | `Alerts:Targets` | Where alerts go: each has `Name`, `Kind` (`webhook` or `ntfy`), `Url`, optional `Token` and `Events` (empty sends every type). URL and token are secrets; set them through the environment (`Alerts__Targets__0__Url`). A target that fails validation is listed with the reason and not sent to. |
 | `Alerts:ServerDownChecks` | Consecutive `Error` readings before a server alerts as down (2). |
-| `Passkeys:RelyingPartyId` | The host the UI is served from, such as `proxy.example.com`. Empty turns passkey sign-in off. |
+| `Passkeys:RelyingPartyId` | The host the UI is served from when something other than this service's Caddy serves it, such as `proxy.example.com`. Empty follows the console's address. |
 | `Passkeys:Origins` | Exact origins the UI is served from, such as `https://proxy.example.com`. Passkey answers must come from one, and unsafe requests on a session need an `Origin` in the list. Blank entries are ignored. |
 | `Passkeys:RelyingPartyName` | Name the browser shows (`SSLReverseProxy`). |
 | `Passkeys:SessionHours` | Session lifetime (12; 1 to 168). |
@@ -97,7 +100,7 @@ dotnet run --project src/SslReverseProxy.Api
 SSLRP_TEST_CADDY=/path/to/caddy SSLRP_REQUIRE_CADDY=1 dotnet test
 ```
 
-The first run creates or migrates the database and seeds a bootstrap admin with a one-time API key, written to the log once. Use it as `X-Api-Key` to create users and keys, then retire it. In Development the key can instead be claimed once through `GET /api/bootstrap-key` (loopback clients, while the seeding process runs); the dev UI does this on first load.
+The first run creates or migrates the database. In Production it has no user until setup creates one: `dotnet SslReverseProxy.Api.dll setup-link`, run with the service's configuration, prints the link. Development seeds a bootstrap admin with a one-time API key, written to the log once. The key can also be claimed once through `GET /api/bootstrap-key` (loopback clients, while the seeding process runs); the dev UI does this on first load.
 
 ### Caddy
 
@@ -111,7 +114,7 @@ Caddy 2.7 or later: the IP lists emit the `client_ip` matcher. Rate-limited rule
 
 ## Endpoints
 
-All require authentication except `/api/health`, `/api/ready`, `/api/bootstrap-key`, `/api/sign-in/cloudflare/{ruleId}` and the passkey sign-in endpoints marked anonymous.
+All require authentication except `/api/health`, `/api/ready`, `/api/bootstrap-key`, `/api/sign-in/cloudflare/{ruleId}`, setup and the passkey sign-in endpoints marked anonymous.
 
 Meta
 
@@ -122,9 +125,21 @@ Meta
 - `GET /api/openapi/v1.json`: the OpenAPI document, for a principal with `ServerRead`, in every environment. It declares the `X-Api-Key` scheme and leaves out the bootstrap claim.
 - `GET /api/events`: Server-Sent Events, each `{type, message, at, actor}`. `server.health` is published when a server's status changes, `certificate.status` when a certificate's does, `certificate.renewed` or `certificate.renew_failed` when a forced renewal ends, and `certificate.renew_cancelled` when a rollback stops one. Headers go out once the subscriber is registered, so no event published after the client has them is missed. Each event goes out only while the key or session still holds `ServerRead`, unrevoked, unexpired and with its owner active; otherwise the stream ends. It also ends when the credential expires and 15 minutes after it opened, and the dashboard reconnects.
 
+Setup
+
+Anonymous, 30 requests a minute per client IP. Every POST carries the one-time `code`: 403 when it is wrong, expired or was never made, and 409 once any user exists.
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/setup` | `{needed}`: whether there is no user yet. |
+| `POST /api/setup/state` | `{code}` returns `{origin, fixed, certificateReady, certificateError}`: the console's address, and whether its certificate is served. |
+| `POST /api/setup/address` | `{code, domain, email}` has Caddy serve the console at the domain, or keeps it on `http://localhost` without one. Passkeys follow at once. 409 when the configuration sets the address, 503 when Caddy refuses it, which leaves the old one. |
+| `POST /api/setup/passkey` | `{code, name}` returns `{handle, options}` for `navigator.credentials.create`. |
+| `POST /api/setup/administrator` | `{code, handle, response}` creates the administrator and the passkey, spends the code, sets the session cookie and returns `{signIn, recoveryKey}`. The recovery key is an API key that follows the admin role and does not expire. |
+
 Passkeys
 
-Off until `Passkeys:RelyingPartyId` and `Passkeys:Origins` are set. A ceremony's options come with a `handle` that its answer sends back; a handle works once, within 2 minutes, for the ceremony and user it was issued to.
+Off until the console has an address, from setup, `Console:Domain` or `Passkeys:RelyingPartyId` with `Passkeys:Origins`. A ceremony's options come with a `handle` that its answer sends back; a handle works once, within 2 minutes, for the ceremony and user it was issued to.
 
 | Endpoint | |
 | --- | --- |
@@ -140,7 +155,7 @@ Off until `Passkeys:RelyingPartyId` and `Passkeys:Origins` are set. A ceremony's
 
 Control service
 
-- `GET /api/proxy/status`, `POST /api/proxy/{start|stop|reload}`.
+- `GET /api/proxy/status`, `POST /api/proxy/{start|stop|reload}`. In Production the proxy starts with the service when the console or an enabled rule needs it, unless it was stopped here. Stop answers 409 while Caddy serves the console, and so does a rollback to a snapshot without it.
 - `POST /api/proxy/validate`: dry-run validation of the rule set (structural always; Caddy's when present).
 - `GET /api/proxy/config`: the generated config, not applied.
 - `GET /api/proxy/metrics`: scraped runtime metrics.
@@ -346,15 +361,16 @@ Token `srp.<prefix>.<secret>`, sent as `X-Api-Key` or `Authorization: Bearer`. A
 | `BackupManage` | Export and import backups | Admin |
 | `RecentRequestsRead` | A rule's recent requests: paths and client IPs | Editor, Admin |
 
-Only a principal holding its whole role manages passkeys, since a passkey signs in with the whole role: a key narrower than its owner's role is refused, including a full-access key whose owner was promoted since. `whoami` reports this as `wholeRole`. The bootstrap key is the one key with null scopes: it follows the admin role and does not expire.
+Only a principal holding its whole role manages passkeys, since a passkey signs in with the whole role: a key narrower than its owner's role is refused, including a full-access key whose owner was promoted since. `whoami` reports this as `wholeRole`. The recovery key from setup, and the bootstrap key of Development and older installations, are the keys with null scopes: they follow the admin role and do not expire.
 
 ## Deployment
 
-- Secrets: `Security__ApiKeyPepper` (random, base64) through the environment or user-secrets; Production refuses to start when it is unset or not base64, and logs a warning when it is under 32 bytes. ACME email and client-certificate thumbprints the same way.
-- TLS: HSTS and HTTPS redirect are on in Production. Terminate TLS (or mTLS) for the control API at the edge, and put it behind an authenticating gateway or set `Security:RequireMutualTls`.
+[docs/install.md](../docs/install.md) covers installing, with and without the script. For another setup:
+
+- TLS: HSTS and HTTPS redirect are on in Production. Caddy serves the console at `Console:Domain`; when another edge does, terminate TLS (or mTLS) there and set `Passkeys:RelyingPartyId` and `Passkeys:Origins`, or require client certificates with `Security:RequireMutualTls`.
 - Behind a proxy: list it in `Security:TrustedProxies` (IP or CIDR) so the rate limiter and audit log see the client IP from `X-Forwarded-For`.
-- Containers: the [`Dockerfile`](Dockerfile) bundles the API with Caddy and its plugins; the API runs Caddy as a child process. The database, proxy config and Caddy's certificates live in `/data`, a volume in [`docker-compose.yml`](docker-compose.yml). The container runs as the image's `app` user (UID 1654), and Caddy binds 80 and 443 through the `cap_net_bind_service` file capability, so the container needs that capability (Docker grants it by default). A `/data` volume whose files another user owns needs `chown -R 1654:1654` once. Compose publishes the control API on `127.0.0.1:8080`. Environment: `SSLRP_API_KEY_PEPPER`, optional `SSLRP_ACME_EMAIL`, `SSLRP_CLOUDFLARE_API_TOKEN`, `SSLRP_SPA_ORIGIN`, and `SSLRP_PASSKEY_RP_ID` with `SSLRP_PASSKEY_ORIGIN` for passkey sign-in. Alert targets go in the service's environment as `Alerts__Targets__<n>__<Key>`.
+- Containers: the [`Dockerfile`](Dockerfile) bundles the API, the pages and Caddy with its plugins; the API serves the pages and runs Caddy as a child process. The database, its pepper, the proxy config and Caddy's certificates live in `/data`, a volume. The container runs as the image's `app` user (UID 1654), and Caddy binds 80 and 443 through the `cap_net_bind_service` file capability, so the container needs that capability (Docker grants it by default). A `/data` volume whose files another user owns needs `chown -R 1654:1654` once.
 
 ## Frontend
 
-The React app calls this API through [`services/apiClient.ts`](../services/apiClient.ts), on its own origin under `/api` by default: serve the UI and route `/api` here from the same edge. For a UI on another origin, build with `VITE_API_BASE_URL` set to the API origin (added to the CSP `connect-src`) and list the UI's origin in `Security:CorsAllowedOrigins` (`SSLRP_SPA_ORIGIN` in docker-compose). Passkey sessions need the same-origin layout: the browser sends the cookie only to the page's own origin, so a UI on another origin offers API keys only. Framing protection goes on the server that serves the UI as a header (`Content-Security-Policy: frame-ancestors 'none'` or `X-Frame-Options: DENY`); a `<meta>` policy cannot carry it.
+The React app calls this API through [`services/apiClient.ts`](../services/apiClient.ts), on its own origin under `/api` by default. The container image holds the built UI in `wwwroot` and this service serves it. For a UI on another origin, build with `VITE_API_BASE_URL` set to the API origin (added to the CSP `connect-src`) and list the UI's origin in `Security:CorsAllowedOrigins` (`SSLRP_SPA_ORIGIN` in docker-compose). Passkey sessions need the same-origin layout: the browser sends the cookie only to the page's own origin, so a UI on another origin offers API keys only. This service sends framing protection with the pages; another server for the UI has to send it as a header (`Content-Security-Policy: frame-ancestors 'none'` or `X-Frame-Options: DENY`); a `<meta>` policy cannot carry it.

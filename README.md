@@ -4,29 +4,27 @@ A control plane for a [Caddy](https://caddyserver.com) reverse proxy: a React ad
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
-## Quickstart
+## Install
 
-Try it on demo data (example domains and documentation IP addresses) from a clone of this repository:
+On a Linux computer with Docker or Podman, and with ports 80 and 443 free:
 
 ```bash
-bun install
-Seed__Demo=true ConnectionStrings__AppDb="Data Source=/tmp/sslrp-demo.db" dotnet run --project server/src/SslReverseProxy.Api &
-bun run dev
+git clone https://github.com/heidrickla/SSLReverseProxy.git
+cd SSLReverseProxy
+./install.sh
 ```
 
-Open http://localhost:5173. The UI claims the one-time bootstrap key from the local control plane and signs in as Bootstrap Admin; the dashboard shows 1 active server, 1 inactive server and 1 server error.
+Use `sudo ./install.sh` when Docker needs it. The script asks for a domain name (optional), shows what it will do, builds the app, starts it, and prints a link. The link opens a page that creates the administrator with a passkey; it works once, for one hour.
 
-Traffic figures need Caddy running; `bun run e2e` and `bun run screenshots` start it on unprivileged ports ([docs/development.md](docs/development.md)).
-
-## Requirements
-
-| Item | Version |
+| To | Run |
 |---|---|
-| .NET SDK | 10.0 |
-| Bun | 1.4 |
-| Node.js | 22.12 or later, for the Vitest suite |
-| Caddy | 2.7 or later; the per-rule rate limit needs caddy-ratelimit and DNS-01 needs caddy-dns/cloudflare ([server/README.md](server/README.md#caddy)) |
-| Platform | Linux (CI and the container image) |
+| Get a new link | `./install.sh link` |
+| Change the domain, email or ports | `./install.sh` again |
+| Upgrade; keys, certificates and settings stay | `git pull`, then `./install.sh upgrade` |
+| Remove the app and keep its data | `./install.sh uninstall` |
+| Remove everything | `./install.sh uninstall --delete-data` |
+
+Unattended installation, installing without the script, and every setting: [docs/install.md](docs/install.md).
 
 ## Features
 
@@ -39,6 +37,7 @@ Traffic figures need Caddy running; `bun run e2e` and `bun run screenshots` star
 | Server status | Background probe of every enabled rule's upstreams; live updates in the UI |
 | Traffic | Requests, bandwidth, status classes, response time and percentiles from Caddy's metrics over 24 hours; each rule's recent requests without query strings or headers |
 | Alerts | Server and certificate events to a webhook (such as Home Assistant's) or ntfy, with a test button |
+| First run | A one-time link creates the administrator with a passkey and gives the console its domain and certificate |
 | Authentication | Passkeys (cookie sessions with CSRF tokens), hashed API keys scoped to chosen permissions and expiring within a year, or mutual TLS |
 | Authorization | Deny-by-default roles (Admin, Editor, Viewer) on every action; every upstream re-validated server-side against SSRF |
 | Backup | Exports servers, rules and certificate definitions to a file; imports one, merge or replace, after a dry run of the exact changes |
@@ -73,24 +72,16 @@ From the control plane's Development demo data (`Seed:Demo`). Dashboard traffic 
 | --- | --- |
 | ![Backup](docs/screenshots/backup.png) | ![Audit log](docs/screenshots/audit-log.png) |
 
-## Deploy
-
-[`server/docker-compose.yml`](server/docker-compose.yml) runs the control plane with Caddy and its plugins in one container, the proxy on 80 and 443 and the control API on `127.0.0.1:8080`:
-
-```bash
-cd server
-SSLRP_API_KEY_PEPPER=$(openssl rand -base64 32) docker compose up -d --build
-```
-
-The first start prints a one-time bootstrap API key to the container log. Serve the built UI (`bun run build`, output in `dist/`) and route `/api` to the control API from the same TLS edge. Secrets, passkeys, trusted proxies and the other settings: [server/README.md](server/README.md#deployment).
-
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| The quickstart UI asks for an API key instead of signing in | The bootstrap key is claimed once per seeding process, and demo data seeds only a new database. Stop the control plane, delete `/tmp/sslrp-demo.db`, and run the `dotnet run` line again. |
-| `dotnet run` fails with `address already in use` on 5195 | Another process holds the port. Stop it, or run the control plane elsewhere and point the dev UI at it with `SSLRP_API_TARGET`. |
-| Production start stops with `Security:ApiKeyPepper is not set` or `is not base64` | Set `SSLRP_API_KEY_PEPPER` (compose) or `Security__ApiKeyPepper` to the output of `openssl rand -base64 32`. |
+| The installer says a port is in use | It names the program that holds it. Stop that program, or give another port, such as `./install.sh --http-port 8000`. |
+| The setup page waits for the certificate | It shows the last error. The domain's DNS record has to point at this computer, and ports 80 and 443 have to be reachable from the internet. |
+| The setup link is lost or too old | `./install.sh link` |
+| The passkey is lost, or the domain changed | Sign in with the recovery key that setup showed, then add a passkey under Settings. A passkey works only at the address it was made at. |
+| Safari does not stay signed in at `http://localhost` | Safari keeps no secure cookie there. Use another browser, or give the console a domain. |
+| The log says `Security:ApiKeyPepper is not set` | The database is from before the app kept its own pepper. Set `Security__ApiKeyPepper` to the value used then ([docs/install.md](docs/install.md#from-an-older-installation)). |
 
 ## Layout
 
@@ -104,7 +95,9 @@ The first start prints a one-time bootstrap API key to the container log. Serve 
 
 | Document | Contents |
 |---|---|
-| [server/README.md](server/README.md) | Architecture, configuration, endpoints, deployment, Caddy build |
+| [docs/install.md](docs/install.md) | Unattended and manual installation, settings, data, upgrading an older installation |
+| [server/README.md](server/README.md) | Architecture, configuration, endpoints, Caddy build |
 | [SECURITY.md](SECURITY.md) | Security model and trust boundaries |
 | [docs/development.md](docs/development.md) | Contribution guide: build, tests, browser tests, screenshots, CI, commit rules |
+| [CHANGELOG.md](CHANGELOG.md) | What changed |
 | [LICENSE](LICENSE) | MIT |

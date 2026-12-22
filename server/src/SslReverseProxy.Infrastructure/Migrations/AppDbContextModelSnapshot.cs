@@ -228,11 +228,20 @@ namespace SslReverseProxy.Infrastructure.Migrations
                     b.Property<int>("Id")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AcmeEmail")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ConsoleOrigin")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("InstanceId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("ProxyStopped")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 

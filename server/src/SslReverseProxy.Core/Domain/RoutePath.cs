@@ -52,12 +52,13 @@ public static class RoutePath
         $"{domain.Trim().ToLowerInvariant()}{prefix?.ToLowerInvariant()}";
 
     /// <summary>
-    /// Enabled rules on one host and path, or on one host with different TLS settings or sign-in callbacks.
+    /// Enabled rules on the console's host, on one host and path, or on one host with different TLS settings or sign-in callbacks.
     /// Caddy serves such a set with one rule shadowing the other, so writes, validation and apply refuse it.
     /// </summary>
-    public static IEnumerable<string> Conflicts(IEnumerable<ProxyRule> rules)
+    public static IEnumerable<string> Conflicts(IEnumerable<ProxyRule> rules, string? consoleHost)
     {
         var enabled = rules.Where(r => r.Enabled).ToList();
+        if (enabled.Any(r => IsConsole(r, consoleHost))) yield return TakesConsole(consoleHost!);
         foreach (var g in enabled.GroupBy(r => RouteKey(r.Domain, r.PathPrefix)).Where(g => g.Count() > 1))
             yield return Duplicate(g.First());
         foreach (var g in enabled.GroupBy(r => r.Domain.Trim(), StringComparer.OrdinalIgnoreCase)
@@ -67,10 +68,11 @@ public static class RoutePath
             if (SignInConflict(g.Key, [.. g]) is { } signIn) yield return signIn;
     }
 
-    /// <summary>The conflict <paramref name="rule"/> would have with the other rules, or null.</summary>
-    public static string? ConflictWith(ProxyRule rule, IEnumerable<ProxyRule> others)
+    /// <summary>The conflict <paramref name="rule"/> would have with the console's host or the other rules, or null.</summary>
+    public static string? ConflictWith(ProxyRule rule, IEnumerable<ProxyRule> others, string? consoleHost)
     {
         if (!rule.Enabled) return null;
+        if (IsConsole(rule, consoleHost)) return TakesConsole(consoleHost!);
         var enabled = others.Where(o => o.Enabled && o.Id != rule.Id).ToList();
         var key = RouteKey(rule.Domain, rule.PathPrefix);
         if (enabled.Any(o => RouteKey(o.Domain, o.PathPrefix) == key)) return Duplicate(rule);
@@ -100,6 +102,12 @@ public static class RoutePath
 
     private static SignInProviders.Profile? CallbackOf(ProxyRule r) =>
         r.SignInProvider is { } p && SignInProviders.Profiles.TryGetValue(p, out var profile) && profile.CallbackPrefix is not null ? profile : null;
+
+    // Even a path on the console's host would let that upstream's pages act as the signed-in administrator.
+    private static bool IsConsole(ProxyRule r, string? consoleHost) =>
+        consoleHost is not null && CertificateNames.Normalize(r.Domain) == consoleHost;
+
+    private static string TakesConsole(string host) => $"'{host}' serves this console; give the rule another name.";
 
     private static string Duplicate(ProxyRule r) => r.PathPrefix is null
         ? $"Duplicate domain '{r.Domain}' — only one whole-host rule per host is allowed."

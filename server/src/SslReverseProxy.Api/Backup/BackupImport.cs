@@ -157,7 +157,7 @@ public static class BackupImport
         var servers = await db.Servers.Include(s => s.Rules).ToListAsync(ct);
         var certificates = await db.Certificates.ToListAsync(ct);
         var serverFor = StageServers(db, doc.Servers!, servers, validator, stage, now, out var claimed);
-        StageRules(db, doc.Servers!, mode, servers, serverFor, validator, stage, now);
+        StageRules(db, doc.Servers!, mode, servers, serverFor, validator, await db.ConsoleHostAsync(ct), stage, now);
         // After the rules: removing a tracked server deletes the rules it holds then, so a rule moving off it moves first.
         if (mode == BackupMode.Replace)
         {
@@ -263,7 +263,7 @@ public static class BackupImport
 
     private static void StageRules(
         AppDbContext db, IReadOnlyList<BackupServer> incoming, BackupMode mode, List<ProxyServer> servers,
-        Dictionary<int, ProxyServer> serverFor, ProxyTargetValidator validator, BackupStage stage, DateTimeOffset now)
+        Dictionary<int, ProxyServer> serverFor, ProxyTargetValidator validator, string? consoleHost, BackupStage stage, DateTimeOffset now)
     {
         var existing = servers.SelectMany(s => s.Rules).ToList();
         var flat = incoming.SelectMany((s, i) => s.Rules!.Select((r, j) => (Rule: r, At: $"servers[{i}].rules[{j}]", Server: i))).ToList();
@@ -340,7 +340,7 @@ public static class BackupImport
         // Against every rule the import leaves, so two rows of the file and a row it keeps are all checked.
         var final = FinalRules(db);
         foreach (var (rule, at) in staged)
-            if (RoutePath.ConflictWith(rule, final) is { } clash) stage.Problem($"{at}.domain", clash);
+            if (RoutePath.ConflictWith(rule, final, consoleHost) is { } clash) stage.Problem($"{at}.domain", clash);
     }
 
     private static void StageCertificates(

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using Fido2NetLib;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace SslReverseProxy.Api.Auth;
@@ -32,6 +33,49 @@ public sealed class PasskeyOptions
     public bool Enabled => !string.IsNullOrWhiteSpace(RelyingPartyId) && AllowedOrigins.Count > 0;
 
     public bool AllowsOrigin(string? origin) => !string.IsNullOrEmpty(origin) && AllowedOrigins.Contains(origin);
+}
+
+/// <summary>
+/// Where passkeys work now: the configured <c>Passkeys</c> host and origins, or else the console's own address,
+/// which setup can give while the service runs.
+/// </summary>
+public sealed class PasskeyHost
+{
+    private sealed record Current(PasskeyOptions Options, IFido2 Fido2);
+
+    private readonly PasskeyOptions _configured;
+    private volatile Current _current;
+
+    public PasskeyHost(PasskeyOptions configured)
+    {
+        _configured = configured;
+        _current = For(configured);
+    }
+
+    public PasskeyOptions Value => _current.Options;
+    public IFido2 Fido2 => _current.Fido2;
+
+    /// <summary>The configuration names the host and origins, so the console's address does not.</summary>
+    public bool Configured => _configured.Enabled;
+
+    public void Use(string? consoleOrigin)
+    {
+        if (Configured) return;
+        _current = For(new PasskeyOptions
+        {
+            RelyingPartyId = consoleOrigin is null ? null : new Uri(consoleOrigin).Host,
+            Origins = consoleOrigin is null ? [] : [consoleOrigin],
+            RelyingPartyName = _configured.RelyingPartyName,
+            SessionHours = _configured.SessionHours,
+        });
+    }
+
+    private static Current For(PasskeyOptions o) => new(o, new Fido2(new Fido2Configuration
+    {
+        RPID = o.RelyingPartyId?.Trim() ?? "localhost",
+        RPName = o.RelyingPartyName,
+        Origins = o.AllowedOrigins,
+    }));
 }
 
 /// <summary>
@@ -97,7 +141,7 @@ public sealed class PasskeyChallenges(TimeProvider clock)
     public const int RegisterCapacity = 100;
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
 
-    public enum Kind { Register, SignIn }
+    public enum Kind { Register, SignIn, Setup }
 
     private sealed record Entry(Kind Kind, Guid? UserId, string OptionsJson, DateTimeOffset Expires);
 

@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+**/.env*
+**/node_modules
+**/bin
+**/obj
+dist
+docs
+e2e
+playwright-report
+test-results
+server/tests
