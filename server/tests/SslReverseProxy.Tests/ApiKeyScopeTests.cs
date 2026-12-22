@@ -567,19 +567,19 @@ public class ApiKeyScopeUnitTests
     {
         var now = DateTimeOffset.UtcNow;
         var key = Key(now, TimeSpan.FromDays(10));
-        Assert.Null(ApiKeyAlerts.Evaluate(key, "Lewis", now));
+        Assert.Null(ApiKeyAlerts.Evaluate(key, "Alex", now));
 
         now = now.AddDays(3.5);
-        var week = ApiKeyAlerts.Evaluate(key, "Lewis", now);
+        var week = ApiKeyAlerts.Evaluate(key, "Alex", now);
         Assert.Equal((AlertTypes.ApiKeyExpiring, AlertSeverity.Warning), (week!.Type, week.Severity));
         Assert.Equal(7, key.ExpiryAlertedDays);
-        Assert.Null(ApiKeyAlerts.Evaluate(key, "Lewis", now.AddDays(1)));
+        Assert.Null(ApiKeyAlerts.Evaluate(key, "Alex", now.AddDays(1)));
 
         now = now.AddDays(6);
-        var day = ApiKeyAlerts.Evaluate(key, "Lewis", now);
+        var day = ApiKeyAlerts.Evaluate(key, "Alex", now);
         Assert.Equal(AlertSeverity.Critical, day!.Severity);
         Assert.Equal(1, key.ExpiryAlertedDays);
-        Assert.Null(ApiKeyAlerts.Evaluate(key, "Lewis", now.AddHours(2)));
+        Assert.Null(ApiKeyAlerts.Evaluate(key, "Alex", now.AddHours(2)));
     }
 
     [Fact]
@@ -587,8 +587,8 @@ public class ApiKeyScopeUnitTests
     {
         var now = DateTimeOffset.UtcNow;
         var key = Key(now, TimeSpan.FromHours(20));
-        Assert.Equal(AlertSeverity.Critical, ApiKeyAlerts.Evaluate(key, "Lewis", now)!.Severity);
-        Assert.Null(ApiKeyAlerts.Evaluate(key, "Lewis", now));
+        Assert.Equal(AlertSeverity.Critical, ApiKeyAlerts.Evaluate(key, "Alex", now)!.Severity);
+        Assert.Null(ApiKeyAlerts.Evaluate(key, "Alex", now));
     }
 
     [Fact]
@@ -597,18 +597,18 @@ public class ApiKeyScopeUnitTests
         var now = DateTimeOffset.UtcNow;
         var revoked = Key(now, TimeSpan.FromDays(2));
         revoked.RevokedAt = now;
-        Assert.Null(ApiKeyAlerts.Evaluate(revoked, "Lewis", now));
-        Assert.Null(ApiKeyAlerts.Evaluate(Key(now, TimeSpan.FromMinutes(-1)), "Lewis", now));
-        Assert.Null(ApiKeyAlerts.Evaluate(new ApiKey { Name = "forever" }, "Lewis", now));
+        Assert.Null(ApiKeyAlerts.Evaluate(revoked, "Alex", now));
+        Assert.Null(ApiKeyAlerts.Evaluate(Key(now, TimeSpan.FromMinutes(-1)), "Alex", now));
+        Assert.Null(ApiKeyAlerts.Evaluate(new ApiKey { Name = "forever" }, "Alex", now));
     }
 
     [Fact]
     public void AnExpiryAlert_NamesTheKeyAndNotItsSecret()
     {
         var now = DateTimeOffset.UtcNow;
-        var alert = ApiKeyAlerts.Evaluate(Key(now, TimeSpan.FromDays(3)), "Lewis", now)!;
+        var alert = ApiKeyAlerts.Evaluate(Key(now, TimeSpan.FromDays(3)), "Alex", now)!;
         Assert.Contains("ha", alert.Message);
-        Assert.Contains("Lewis", alert.Message);
+        Assert.Contains("Alex", alert.Message);
         Assert.Contains("3 days", alert.Message);
     }
 }

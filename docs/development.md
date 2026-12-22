@@ -2,6 +2,14 @@
 
 How to build, test and change SSLReverseProxy. Usage is in the [README](../README.md); the control plane's configuration and endpoints are in [server/README.md](../server/README.md).
 
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `/` (React, TypeScript, Vite) | Admin UI: dashboard, proxy control, servers and rules, SSL certificates, users, API keys, audit log, settings. Talks to the API through [`services/apiClient.ts`](../services/apiClient.ts). |
+| [`server/`](../server/README.md) (ASP.NET Core, .NET 10) | Control plane: authentication, authorization, secret custody, proxy lifecycle. Endpoint and configuration reference in its README. |
+| `e2e/` | Playwright browser tests and the screenshot script |
+
 ## Try it on demo data
 
 With the .NET 10 SDK and Bun 1.4, from a clone (example domains and documentation IP addresses):
@@ -69,7 +77,12 @@ The Caddy build with the rate-limit and Cloudflare plugins is in [server/README.
 
 ## Release
 
-Pushing a tag such as `v1.2.3` to GitHub runs `.github/workflows/release.yml`: it builds the image on an amd64 and an arm64 runner, checks each with `check_image.sh`, and publishes `ghcr.io/heidrickla/sslreverseproxy:1.2.3` and, unless the tag is a prerelease, `:latest`. `install.sh` downloads `:latest` when it is run outside a clone, and builds inside one.
+1. Set the version in `package.json`, and give the CHANGELOG a section for it.
+2. Push the tag, such as `v1.2.3`, to GitHub. `.github/workflows/release.yml` builds the image on an amd64 and an arm64 runner, checks each with `check_image.sh`, and publishes `ghcr.io/heidrickla/sslreverseproxy:1.2.3` and, unless the tag is a prerelease, `:latest`.
+3. Check that a computer without a GitHub login can pull it: `docker logout ghcr.io && docker pull ghcr.io/heidrickla/sslreverseproxy:latest`. If it is denied, make the package public under its Package settings on GitHub, in Danger Zone.
+4. Publish the GitHub release with the CHANGELOG section as its notes. It carries no files.
+
+`install.sh` downloads `:latest` when it is run outside a clone, and builds inside one.
 
 ## Changes
 

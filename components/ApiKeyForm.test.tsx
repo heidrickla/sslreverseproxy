@@ -30,7 +30,7 @@ const options: ApiKeyOptions = {
   },
 };
 const owners = [
-  { id: 'u-admin', name: 'Lewis', role: 'Admin' },
+  { id: 'u-admin', name: 'Alex', role: 'Admin' },
   { id: 'u-viewer', name: 'Guest', role: 'Viewer' },
 ];
 const admin = { permissions: all };
@@ -147,7 +147,7 @@ describe('ApiKeyForm', () => {
   it('says a full-access key is fixed when issued', () => {
     renderForm();
     fireEvent.click(radio('Scope', 'Full access'));
-    expect(screen.getByText(/A later promotion of Lewis adds nothing/)).toBeTruthy();
+    expect(screen.getByText(/A later promotion of Alex adds nothing/)).toBeTruthy();
     expect(granted()).toHaveLength(all.length);
   });
 
@@ -176,7 +176,7 @@ describe('ApiKeyForm', () => {
   it('rotates with the old key\'s scope and lifetime selected', async () => {
     mocks.rotate.mockResolvedValue({ id: 'k2', name: 'HA', token: 't', expiresAt: null, scopes: null });
     const key: ApiKey = {
-      id: 'k1', name: 'HA', prefix: 'abcd', userId: 'u-admin', userName: 'Lewis', userRole: 'Admin', createdAt: '2026-07-23T12:00:00Z',
+      id: 'k1', name: 'HA', prefix: 'abcd', userId: 'u-admin', userName: 'Alex', userRole: 'Admin', createdAt: '2026-07-23T12:00:00Z',
       expiresAt: '2026-10-21T12:00:00Z', revokedAt: null, lastUsedAt: null,
       scopes: ['ServerRead', 'CertRead', 'ProxyReload', 'CertRenew'],
     };

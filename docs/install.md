@@ -4,7 +4,7 @@ The short way is `./install.sh`, in the [README](../README.md#install). This pag
 
 ## What the script does
 
-It needs 64-bit Linux on Intel, AMD or ARM, and Docker or Podman; it uses Docker when both are there. Run inside a clone it builds the image, which needs 6 GB of free space and an internet connection.
+It needs 64-bit Linux on Intel, AMD or ARM, and Docker or Podman; it uses Docker when both are there. It downloads the image `ghcr.io/heidrickla/sslreverseproxy:latest`, which needs 2 GB of free space. Run inside a clone of the repository it builds the image from it, which needs 6 GB; there, `git pull` comes before `./install.sh upgrade`.
 
 | Made | Where |
 |---|---|
@@ -14,7 +14,7 @@ It needs 64-bit Linux on Intel, AMD or ARM, and Docker or Podman; it uses Docker
 
 Ports 80 and 443 are open to the network. The console's own port, 8080, is open on this computer only. When a step fails, the script removes what it had made, or starts the version from before with its data as it was.
 
-Building leaves cached layers behind. `docker system prune` removes them, together with every other unused container, network and image layer.
+Building in a clone leaves cached layers behind. `docker system prune` removes them, together with every other unused container, network and image layer.
 
 ## The first administrator
 
@@ -48,13 +48,23 @@ Add any setting from [server/README.md](../server/README.md#configuration) to th
 Proxy__CloudflareApiToken=<token with Zone:Read and DNS:Edit>
 ```
 
+### Behind another proxy
+
+When nginx, a load balancer or another proxy stands in front of the console, name its address, so that the audit log and the request limit see each visitor's own:
+
+```
+Security__TrustedProxies__0=172.17.0.1
+```
+
+Until then every visitor counts as that proxy, and the audit log shows the address to put here. A proxy on the same computer appears as the gateway of the container network. Give a range as `172.17.0.0/16`, and a second proxy as `Security__TrustedProxies__1`. For the client addresses that rules allow or deny, set `Proxy__TrustedProxyCidrs` as well.
+
 ## Backup
 
 The volume holds everything the `.env` file does not. An upgrade keeps a copy of the database and its pepper from just before it, in `before-upgrade` in the volume. For a copy elsewhere, with the app stopped:
 
 ```bash
 docker stop sslreverseproxy
-docker run --rm --entrypoint tar -v sslreverseproxy-data:/data localhost/sslreverseproxy:local -C /data -cf - . > sslreverseproxy-data.tar
+docker cp sslreverseproxy:/data - > sslreverseproxy-data.tar
 docker start sslreverseproxy
 ```
 
@@ -62,11 +72,18 @@ The file holds private keys. Keep it as safe as the server.
 
 ## From an older installation
 
-`./install.sh` finds a container made with `server/docker-compose.yml` and takes it over, with its volume and settings, the pepper included.
+`install.sh` finds a container made with `server/docker-compose.yml` and takes it over, with its volume and settings, the pepper included. Run it while that container is still there, as the user who may run Docker. The console, which the compose setup did not serve, is then at `http://localhost:8080` on that computer.
 
-Before this, the README's start command made a new pepper each time it ran, and API keys made under an earlier one stopped working. Those keys cannot be repaired: sign in with a passkey, or with a key made since the last start, and issue new ones. With neither, start over with `./install.sh uninstall --delete-data`.
+Two things to look at afterwards:
 
-A database that has API keys but no kept pepper needs `Security__ApiKeyPepper` set to the value the keys were made with. The app keeps it once a key has been accepted.
+| What | Do |
+|---|---|
+| Another proxy stands in front of the console | Name it in `Security__TrustedProxies__0` ([above](#behind-another-proxy)). Without that, its visitors share one request limit and one address in the audit log. |
+| API keys are refused | They were made under an earlier pepper: the start command in the old README made a new one each time it ran. Sign in with a passkey, or with a key made since the last start, issue new keys, and revoke the old ones. With neither, start over with `./install.sh uninstall --delete-data`. |
+
+Client addresses in the audit log from before the upgrade may have been chosen by the client. The rules' own allow and deny lists were not affected.
+
+A database that has API keys but no kept pepper needs `Security__ApiKeyPepper` set to the value the keys were made with. The app keeps it once a key has been accepted. To stay with the compose file, set `SSLRP_API_KEY_PEPPER` to the value in use for that first start.
 
 ## Without the script
 
