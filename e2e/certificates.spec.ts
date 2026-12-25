@@ -11,8 +11,7 @@ interface Cert {
 }
 
 // The run's Caddy issues from its own CA (Proxy:CertificateIssuer internal), so names need no DNS.
-// Polls are 2 s apart: the API allows 100 requests a minute per client, and the specs after this one share it.
-const poll = { timeout: 60_000, intervals: [2_000] };
+const poll = { timeout: 60_000, intervals: [250] };
 
 test.describe.serial('certificates read from the running proxy', () => {
   test.describe.configure({ timeout: 90_000 });

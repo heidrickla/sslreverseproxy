@@ -74,10 +74,19 @@ jobs:
         timeout-minutes: 10
       - run: dotnet build --no-restore --configuration Release
         timeout-minutes: 10
-      - run: dotnet test --no-build --configuration Release --verbosity normal
+      # NuGet's advisories are fetched meanwhile; the gate below reads them.
+      - name: Tests
         timeout-minutes: 15
+        run: |
+          dotnet list package --vulnerable --include-transitive --format json \
+            > "$RUNNER_TEMP/vulnerable.json" & list=$!
+          # Many tests wait on a host or on Caddy, so more run at once than there are processors.
+          dotnet test --no-build --configuration Release --verbosity normal -- xUnit.MaxParallelThreads=8
+          wait "$list"
         env:
           SSLRP_REQUIRE_CADDY: '1'
+          # Each test starts its own host, so little code runs long enough to repay profiling it.
+          DOTNET_TieredPGO: '0'
 
       # Prove the detector can fail BEFORE trusting it to pass. The self-test
       # feeds it fixtures with known answers and asserts it flags a critical
@@ -103,14 +112,11 @@ jobs:
       # match", which is indistinguishable from "nothing vulnerable". The parser
       # reads --format json and refuses documents it does not recognise.
       #
-      # pipefail matters here: without it the pipeline would report the parser's
-      # status only, and a dotnet crash producing no output would sail through.
+      # The step above fails when dotnet itself does, and the parser refuses an
+      # empty document, so a crash cannot pass for a clean list.
       - name: Dependency CVEs (.NET, high+)
         timeout-minutes: 5
-        run: |
-          set -uo pipefail
-          dotnet list package --vulnerable --include-transitive --format json \
-            | python3 "$GITHUB_WORKSPACE/.github/scripts/check_nuget_vulns.py"
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/check_nuget_vulns.py" < "$RUNNER_TEMP/vulnerable.json"
 
   frontend:
     name: Frontend (React)
@@ -199,11 +205,19 @@ jobs:
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
         timeout-minutes: 10
-      - run: bunx playwright install --with-deps chromium
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      # The tests run headless, which needs only the shell. The API builds meanwhile; playwright.config.ts
+      # starts it with --no-build under CI.
+      - name: Install Chromium and build the API
         timeout-minutes: 15
-      # Built first so the config's `dotnet run` starts well inside its timeout.
-      - run: dotnet build server/src/SslReverseProxy.Api
-        timeout-minutes: 10
+        run: |
+          dotnet build server/src/SslReverseProxy.Api > "$RUNNER_TEMP/api-build.log" 2>&1 & build=$!
+          bunx playwright install --with-deps --only-shell chromium
+          wait "$build" || { cat "$RUNNER_TEMP/api-build.log"; exit 1; }
       - run: bun run e2e
         timeout-minutes: 20
         env:
@@ -226,19 +240,12 @@ jobs:
       - name: ShellCheck install.sh
         timeout-minutes: 5
         run: docker run --rm -i docker.io/koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f - < install.sh
-      - name: Select the persistent Linux pool builder
-        id: pool-buildx
-        if: github.server_url != 'https://github.com'
-        run: |
-          engine="$(docker info --format '{{.Name}}' 2>/dev/null)" || exit 0
-          [ "$engine" = forgeq-lnx ] || exit 0
-          printf '%s\n' 'name=sslreverseproxy-image-v1' 'keep=true' \
-            >> "$GITHUB_OUTPUT"
+      # On the forge the runner's own Docker builds, and keeps its layers from run to run: a builder
+      # made for one run compiled Caddy again every time.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          name: ${{ steps.pool-buildx.outputs.name || '' }}
-          keep-state: ${{ steps.pool-buildx.outputs.keep == 'true' }}
-      # The layer cache is GitHub's: on the forge, BuildKit's own container cannot reach the runner's cache server.
+          driver: ${{ github.server_url == 'https://github.com' && 'docker-container' || 'docker' }}
+      # GitHub's runners are new each time, so there the layers go to GitHub's cache.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         timeout-minutes: 30
         with:

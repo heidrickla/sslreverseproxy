@@ -131,7 +131,7 @@ internal sealed class PasskeyFactory(bool enabled = true, int signInsPerMinute =
     public const string RpId = "localhost";
     public const string Origin = "http://localhost:4173";
 
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sslrp-passkeys-{Guid.NewGuid():N}.db");
+    private readonly string _dbPath = MigratedDatabase.NewCopy("passkeys");
     public ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
 
     public HttpClient Anonymous() => CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
@@ -163,6 +163,7 @@ internal sealed class PasskeyFactory(bool enabled = true, int signInsPerMinute =
     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
         builder.ConfigureTestServices(s =>
         {
+            s.HashKeysQuickly();
             s.RemoveAll<IHostedService>();
             s.RemoveAll<TimeProvider>();
             s.AddSingleton<TimeProvider>(Clock);

@@ -20,21 +20,33 @@ export const signInStubPort = 8791;
 const proxyHttpsPort = 8743;
 const proxyDir = path.join(os.tmpdir(), `sslrp-e2e-${process.env.SSLRP_E2E_RUN}-proxy`);
 
+// Every spec shares one control plane, one database and one Caddy. The first group needs the servers as
+// seeded; the second adds servers, counts traffic and compares configs, so it follows the first with one
+// worker. A spec in neither group must not add servers or touch the proxy.
+const asSeeded = /(smoke|apikeys|certificates)\.spec\.ts/;
+const drivesProxy = /(backup|preview|traffic)\.spec\.ts/;
+const chromium = { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 1000 } };
+
 export default defineConfig({
   testDir: 'e2e',
-  workers: 1,
+  workers: 3,
+  // Claims the one-time bootstrap key before two workers can both ask for it.
+  globalSetup: './e2e/claim-key.ts',
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: 'http://localhost:4173',
-    trace: 'retain-on-failure',
+    // The forge keeps no artifacts, so a trace recorded there is thrown away.
+    trace: process.env.GITEA_ACTIONS ? 'off' : 'retain-on-failure',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 1000 } } },
+    { name: 'as seeded', testMatch: asSeeded, use: chromium },
+    { name: 'proxy', testMatch: drivesProxy, dependencies: ['as seeded'], workers: 1, use: chromium },
+    { name: 'others', testIgnore: [asSeeded, drivesProxy], use: chromium },
   ],
   webServer: [
     {
-      command: 'dotnet run --project server/src/SslReverseProxy.Api --launch-profile http',
+      command: `dotnet run ${process.env.CI ? '--no-build ' : ''}--project server/src/SslReverseProxy.Api --launch-profile http`,
       url: 'http://localhost:5195/api/health',
       timeout: 240_000,
       env: {
@@ -46,9 +58,9 @@ export default defineConfig({
         Proxy__HttpPort: String(proxyHttpPort),
         Proxy__HttpsPort: String(proxyHttpsPort),
         Proxy__CertificateIssuer: 'internal',
-        Proxy__TrafficSampleSeconds: '2',
-        Proxy__CertificateCheckSeconds: '2',
-        Proxy__RenewCheckSeconds: '2',
+        Proxy__TrafficSampleSeconds: '1',
+        Proxy__CertificateCheckSeconds: '1',
+        Proxy__RenewCheckSeconds: '1',
         Proxy__RenewMinimumAgeMinutes: '0',
         Alerts__Targets__0__Name: 'e2e',
         Alerts__Targets__0__Kind: 'webhook',

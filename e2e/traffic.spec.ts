@@ -37,7 +37,7 @@ test.describe.serial('the running proxy', () => {
     expect(sent.map(r => r.status)).toEqual([...Array(12).fill(200), ...Array(3).fill(308)]);
 
     // The run's database is new and only this file sends traffic: these 15 and the previous test's 2.
-    // Samples land every 2 s; the dashboard refetches every 5 s.
+    // Samples land every second; the dashboard refetches every 5 s.
     const expected = 17;
     await expect.poll(async () => (await (await api.get('/api/proxy/traffic')).json()).requests,
       { timeout: 20_000 }).toBe(expected);

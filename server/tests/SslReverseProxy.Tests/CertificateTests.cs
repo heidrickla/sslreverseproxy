@@ -848,7 +848,7 @@ public class CertificateMonitorTests : IDisposable
 
 internal sealed class CertificateFactory(string? cloudflareToken) : WebApplicationFactory<Program>
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sslrp-certs-{Guid.NewGuid():N}.db");
+    private readonly string _dbPath = MigratedDatabase.NewCopy("certs");
 
     public FakeProxy Proxy { get; } = new();
     public FakeProbe Probe { get; } = new();
@@ -872,6 +872,7 @@ internal sealed class CertificateFactory(string? cloudflareToken) : WebApplicati
     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
         builder.ConfigureTestServices(s =>
         {
+            s.HashKeysQuickly();
             // The tests run each monitor cycle themselves.
             s.RemoveAll<IHostedService>();
             s.RemoveAll<IProxyController>();

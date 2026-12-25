@@ -440,7 +440,7 @@ public sealed class CloudflareAccessVerifierTests : IDisposable
 
 internal sealed class SignInFactory(bool requireMutualTls = false, bool passkeys = false) : WebApplicationFactory<Program>
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sslrp-signin-{Guid.NewGuid():N}.db");
+    private readonly string _dbPath = MigratedDatabase.NewCopy("signin");
 
     public KeysHandler Keys { get; } = new();
 
@@ -459,6 +459,7 @@ internal sealed class SignInFactory(bool requireMutualTls = false, bool passkeys
     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
         builder.ConfigureTestServices(s =>
         {
+            s.HashKeysQuickly();
             s.RemoveAll<IHostedService>();
             s.RemoveAll<IProxyController>();
             s.AddSingleton<IProxyController>(new FakeProxy());

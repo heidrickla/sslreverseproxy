@@ -13,6 +13,7 @@ public class ApiKeyHasherTests
         var hasher = new ApiKeyHasher();
         var (hash, salt, iters) = hasher.Hash("s3cr3t-token");
         Assert.True(hasher.Verify("s3cr3t-token", hash, salt, iters));
+        Assert.Equal(120_000, iters);
     }
 
     [Fact]
