@@ -56,6 +56,9 @@ jobs:
   backend:
     name: Backend (.NET)
     runs-on: ubuntu-latest
+    env:
+      # Neither the compiler nor a test host runs long enough to repay profiling its code.
+      DOTNET_TieredPGO: '0'
     defaults:
       run:
         working-directory: server
@@ -65,9 +68,20 @@ jobs:
       # with whatever permissions this workflow has. The trailing comment is the
       # human-readable version; the SHA is what actually gets fetched.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Restore still resolves every version and asks for the advisories, and setup-dotnet still asks for the newest
+      # 10.0 SDK; the cache spares them the downloads. GitHub's runners carry the SDK, the forge's does not.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: |
+            ~/.nuget/packages
+            /tmp/sslrp-dotnet
+          key: dotnet-${{ runner.os }}-${{ hashFiles('server/**/*.csproj') }}
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
+        env:
+          DOTNET_INSTALL_DIR: ${{ github.server_url != 'https://github.com' && '/tmp/sslrp-dotnet' || '' }}
       - uses: ./.github/actions/caddy
         timeout-minutes: 15
       - run: dotnet restore
@@ -85,8 +99,6 @@ jobs:
           wait "$list"
         env:
           SSLRP_REQUIRE_CADDY: '1'
-          # Each test starts its own host, so little code runs long enough to repay profiling it.
-          DOTNET_TieredPGO: '0'
 
       # Prove the detector can fail BEFORE trusting it to pass. The self-test
       # feeds it fixtures with known answers and asserts it flags a critical
@@ -190,11 +202,23 @@ jobs:
   e2e:
     name: Browser smoke test
     runs-on: ubuntu-latest
+    env:
+      DOTNET_TieredPGO: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The backend job writes this one.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: |
+            ~/.nuget/packages
+            /tmp/sslrp-dotnet
+          key: dotnet-${{ runner.os }}-${{ hashFiles('server/**/*.csproj') }}
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
+        env:
+          DOTNET_INSTALL_DIR: ${{ github.server_url != 'https://github.com' && '/tmp/sslrp-dotnet' || '' }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
@@ -208,16 +232,22 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         timeout-minutes: 5
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-      # The tests run headless, which needs only the shell. The API builds meanwhile; playwright.config.ts
-      # starts it with --no-build under CI.
-      - name: Install Chromium and build the API
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/chromium-packages
+          key: chromium-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      # The tests run headless, which needs only the shell. The API and the pages build while it installs, and
+      # playwright.config.ts starts them as built.
+      - name: Install Chromium, build the API and the pages
         timeout-minutes: 15
+        env:
+          VITE_API_BASE_URL: ''
         run: |
-          dotnet build server/src/SslReverseProxy.Api > "$RUNNER_TEMP/api-build.log" 2>&1 & build=$!
-          bunx playwright install --with-deps --only-shell chromium
-          wait "$build" || { cat "$RUNNER_TEMP/api-build.log"; exit 1; }
+          dotnet build server/src/SslReverseProxy.Api > "$RUNNER_TEMP/api-build.log" 2>&1 & api=$!
+          bun run build > "$RUNNER_TEMP/pages-build.log" 2>&1 & pages=$!
+          .github/scripts/install_chromium.sh
+          wait "$api" || { cat "$RUNNER_TEMP/api-build.log"; exit 1; }
+          wait "$pages" || { cat "$RUNNER_TEMP/pages-build.log"; exit 1; }
       - run: bun run e2e
         timeout-minutes: 20
         env:

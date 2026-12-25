@@ -528,6 +528,7 @@ public class AlertEndpointTests : IAsyncLifetime
             builder.ConfigureLogging(l => l.SetMinimumLevel(LogLevel.Trace).AddProvider(new CapturingProvider(Logs)));
             builder.ConfigureTestServices(s =>
             {
+                s.HashKeysQuickly();
                 s.RemoveAll<IUpstreamHealthChecker>();
                 s.AddScoped<IUpstreamHealthChecker, DownOnPort9>();
             });

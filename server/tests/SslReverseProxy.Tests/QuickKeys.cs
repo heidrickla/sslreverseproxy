@@ -8,8 +8,8 @@ namespace SslReverseProxy.Tests;
 internal static class QuickKeys
 {
     /// <summary>
-    /// The service's own key hasher with 1,000 rounds in place of its 120,000: hashing keys was a quarter of
-    /// the suite's CPU. ProductionFactory and ApiKeyHasherTests keep the full count.
+    /// The service's own key hasher with 1,000 rounds in place of its 120,000, which cost 0.1 s for every request
+    /// with a key. ProductionFactory, the first-run key's tests and ApiKeyHasherTests keep the full count.
     /// </summary>
     public static void HashKeysQuickly(this IServiceCollection services) =>
         services.RemoveAll<IApiKeyHasher>().AddSingleton<IApiKeyHasher>(

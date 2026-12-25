@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -590,6 +592,9 @@ public class NewEndpointsIntegrationTests : IClassFixture<NewEndpointsIntegratio
     {
         private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sslrp-new-{Guid.NewGuid():N}.db");
         public string AdminKey { get; private set; } = "";
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+            builder.ConfigureTestServices(s => s.HashKeysQuickly());
 
         protected override IHost CreateHost(IHostBuilder builder)
         {

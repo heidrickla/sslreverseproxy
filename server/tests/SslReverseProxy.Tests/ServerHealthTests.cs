@@ -188,6 +188,7 @@ public class ServerHealthTests
         protected override void ConfigureWebHost(IWebHostBuilder builder) =>
             builder.ConfigureTestServices(s =>
             {
+                s.HashKeysQuickly();
                 s.RemoveAll<IUpstreamHealthChecker>();
                 s.AddScoped<IUpstreamHealthChecker, FakeUpstreamChecker>();
             });

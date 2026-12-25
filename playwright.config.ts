@@ -20,16 +20,17 @@ export const signInStubPort = 8791;
 const proxyHttpsPort = 8743;
 const proxyDir = path.join(os.tmpdir(), `sslrp-e2e-${process.env.SSLRP_E2E_RUN}-proxy`);
 
-// Every spec shares one control plane, one database and one Caddy. The first group needs the servers as
-// seeded; the second adds servers, counts traffic and compares configs, so it follows the first with one
-// worker. A spec in neither group must not add servers or touch the proxy.
+// Every spec but setup shares one control plane, one database and one Caddy. The first group needs the servers
+// as seeded; the second adds servers, counts traffic and compares configs, so it follows the first with one
+// worker, and the third runs beside it. A spec in neither of the first two must not add servers or touch the proxy.
 const asSeeded = /(smoke|apikeys|certificates)\.spec\.ts/;
 const drivesProxy = /(backup|preview|traffic)\.spec\.ts/;
+const besideProxy = /(alerts|passkeys)\.spec\.ts/;
 const chromium = { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 1000 } };
 
 export default defineConfig({
   testDir: 'e2e',
-  workers: 3,
+  workers: 4,
   // Claims the one-time bootstrap key before two workers can both ask for it.
   globalSetup: './e2e/claim-key.ts',
   forbidOnly: !!process.env.CI,
@@ -41,8 +42,10 @@ export default defineConfig({
   },
   projects: [
     { name: 'as seeded', testMatch: asSeeded, use: chromium },
+    { name: 'others', testIgnore: [asSeeded, drivesProxy, besideProxy], use: chromium },
+    // Playwright starts a project that depends on another once every project before it is done.
     { name: 'proxy', testMatch: drivesProxy, dependencies: ['as seeded'], workers: 1, use: chromium },
-    { name: 'others', testIgnore: [asSeeded, drivesProxy], use: chromium },
+    { name: 'beside the proxy', testMatch: besideProxy, dependencies: ['as seeded'], use: chromium },
   ],
   webServer: [
     {
@@ -76,7 +79,8 @@ export default defineConfig({
     },
     {
       // No VITE_API_BASE_URL: the build calls /api on its own origin and preview proxies it to :5195.
-      command: 'bun run build && bun run preview --port 4173 --strictPort',
+      // CI builds the pages in the step before, while Chromium installs.
+      command: `${process.env.CI ? '' : 'bun run build && '}bun run preview --port 4173 --strictPort`,
       url: 'http://localhost:4173',
       timeout: 120_000,
       env: { VITE_API_BASE_URL: '' },

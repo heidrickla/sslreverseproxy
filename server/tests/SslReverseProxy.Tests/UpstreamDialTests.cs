@@ -204,6 +204,7 @@ public sealed class LoopbackPolicyEndpointTests : IDisposable
             }));
             builder.ConfigureTestServices(s =>
             {
+                s.HashKeysQuickly();
                 s.RemoveAll<IHostedService>();
                 s.RemoveAll<IProxyController>();
                 s.AddSingleton<IProxyController>(new FakeProxy());
