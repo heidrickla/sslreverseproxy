@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- The 65 endpoints are bound to their handlers in the build, or every start compiles that code again. -->
     <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <!-- The pages come from the web root. The manifest for assets of a project or its packages names folders under
+         obj/, and a Development host whose obj/ is elsewhere, as in CI's kept build, does not start with it. -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
   </PropertyGroup>
 
   <ItemGroup>
