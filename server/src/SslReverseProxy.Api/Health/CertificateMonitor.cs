@@ -83,7 +83,7 @@ public sealed class CertificateMonitor : BackgroundService, ICertificateChecks
                 _logger.LogWarning(ex, "Certificate check failed.");
             }
 
-            using var timer = new CancellationTokenSource(pending ? PendingInterval : _interval, _clock);
+            using var timer = new CancellationTokenSource(NextWait(pending, _interval), _clock);
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timer.Token);
             try
             {
@@ -95,6 +95,10 @@ public sealed class CertificateMonitor : BackgroundService, ICertificateChecks
             }
         }
     }
+
+    /// <summary>A waiting renewal or cleanup shortens the wait; it never lengthens a shorter interval.</summary>
+    internal static TimeSpan NextWait(bool pending, TimeSpan interval) =>
+        pending && interval > PendingInterval ? PendingInterval : interval;
 
     private async Task WaitForStartAsync(CancellationToken ct)
     {

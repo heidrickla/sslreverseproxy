@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using SslReverseProxy.Api.Security;
+using SslReverseProxy.Core.Abstractions;
 
 namespace SslReverseProxy.Api.Auth;
 
@@ -23,11 +24,14 @@ public sealed class RequestGate
     /// <summary>The most a state-changing request may send when its endpoint declares no limit.</summary>
     public const long DefaultBodyLimit = 1024 * 1024;
 
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly TurnGate _gate = new();
 
-    public Task WaitAsync(CancellationToken ct) => _gate.WaitAsync(ct);
+    /// <summary>Requests queued for their turn.</summary>
+    public int Waiting => _gate.Waiting;
 
-    public void Release() => _gate.Release();
+    public Task WaitAsync(CancellationToken ct) => _gate.EnterAsync(ct);
+
+    public void Release() => _gate.Leave();
 
     /// <summary>Every method but GET, HEAD and OPTIONS, and any endpoint marked with <see cref="ChangesState"/>.</summary>
     public static bool Covers(HttpContext ctx) =>

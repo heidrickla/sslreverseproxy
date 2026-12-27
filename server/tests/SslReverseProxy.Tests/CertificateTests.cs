@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using SslReverseProxy.Api.Auth;
 using SslReverseProxy.Api.Health;
 using SslReverseProxy.Core.Abstractions;
 using SslReverseProxy.Core.Domain;
@@ -294,6 +295,26 @@ public class CertificateMonitorTests : IDisposable
     {
         using var scope = _factory.Services.CreateScope();
         return await f(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    [Theory]
+    [InlineData(false, 3600, 3600)]
+    [InlineData(true, 3600, 5)] // a waiting renewal or cleanup is looked at sooner
+    [InlineData(true, 1, 1)] // but never later than the interval asks
+    public void TheNextCheck_ComesSoonerForPendingWork(bool pending, int interval, int expected) =>
+        Assert.Equal(TimeSpan.FromSeconds(expected), CertificateMonitor.NextWait(pending, TimeSpan.FromSeconds(interval)));
+
+    [Fact]
+    public async Task ADatabaseConnection_WaitsForAnotherWriter()
+    {
+        var wait = await WithDb(async db =>
+        {
+            await db.Database.OpenConnectionAsync();
+            using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "PRAGMA busy_timeout";
+            return (long)(await command.ExecuteScalarAsync())!;
+        });
+        Assert.Equal(LockWait.Milliseconds, wait);
     }
 
     private Task Check() => _factory.Services.GetRequiredService<CertificateMonitor>().CheckAllAsync(CancellationToken.None);
@@ -608,12 +629,15 @@ public class CertificateMonitorTests : IDisposable
         var server = await client.PostAsJsonAsync("/api/servers", new { name = $"d-{Guid.NewGuid():N}", host = "10.0.0.9", os = "linux" });
         var serverId = (await server.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
 
-        var held = await _factory.Services.GetRequiredService<ProxyChanges>().EnterAsync(CancellationToken.None);
+        var gate = _factory.Services.GetRequiredService<ProxyChanges>();
+        var held = await gate.EnterAsync(CancellationToken.None);
         var delete = client.DeleteAsync($"/api/servers/{serverId}");
-        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(TimeSpan.FromSeconds(1))));
+        await GateQueue.HoldsAsync(() => gate.Waiting, 1, ("the delete", delete));
         var create = client.PostAsJsonAsync($"/api/servers/{serverId}/rules",
             new { domain = "d.example.com", upstreamUrl = "http://10.0.0.20:8080", enableTls = true, enabled = true });
-        Assert.NotSame(create, await Task.WhenAny(create, Task.Delay(TimeSpan.FromSeconds(1))));
+        // The create waits behind the delete, at the request gate every state-changing request passes first.
+        var requests = _factory.Services.GetRequiredService<RequestGate>();
+        await GateQueue.HoldsAsync(() => requests.Waiting, 1, ("the create", create));
         held.Dispose();
 
         Assert.Equal(HttpStatusCode.NoContent, (await delete.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
@@ -708,7 +732,7 @@ public class CertificateMonitorTests : IDisposable
         var gate = _factory.Services.GetRequiredService<ProxyChanges>();
         var held = await gate.EnterAsync(CancellationToken.None);
         var pending = Send();
-        Assert.NotSame(pending, await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(1))));
+        await GateQueue.HoldsAsync(() => gate.Waiting, 1, (change, pending));
         held.Dispose();
         var response = await pending.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(response.IsSuccessStatusCode, $"{change}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");

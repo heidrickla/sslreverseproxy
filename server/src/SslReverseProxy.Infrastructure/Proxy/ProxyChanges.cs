@@ -11,13 +11,16 @@ namespace SslReverseProxy.Infrastructure.Proxy;
 /// </summary>
 public sealed class ProxyChanges(IProxyController proxy)
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly TurnGate _gate = new();
     // Caddy may hold a renewal policy no row wants: the push that would have removed it was refused.
     private bool _policyStale;
 
+    /// <summary>Changes queued for a scope.</summary>
+    public int Waiting => _gate.Waiting;
+
     public async Task<Scope> EnterAsync(CancellationToken ct)
     {
-        await _gate.WaitAsync(ct);
+        await _gate.EnterAsync(ct);
         return new Scope(this);
     }
 
@@ -67,7 +70,7 @@ public sealed class ProxyChanges(IProxyController proxy)
             return status;
         }
 
-        public void Dispose() => Interlocked.Exchange(ref _owner, null)?._gate.Release();
+        public void Dispose() => Interlocked.Exchange(ref _owner, null)?._gate.Leave();
     }
 
     private IProxyController Proxy => proxy;

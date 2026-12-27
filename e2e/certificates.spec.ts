@@ -70,10 +70,16 @@ test.describe.serial('certificates read from the running proxy', () => {
 
   test('a second renewal waits for the first', async () => {
     const wild = (await find('*.wild.example.com'))!;
-    expect((await api.post(`/api/certificates/${wild.id}/renew`)).status()).toBe(202);
-    const again = await api.post(`/api/certificates/${wild.id}/renew`);
-    expect(again.status()).toBe(409);
-    expect((await again.json()).message).toContain('already in progress');
-    await expect.poll(async () => (await find('*.wild.example.com'))?.renewPending, poll).toBe(false);
+    const settled = () => expect.poll(async () => (await find('*.wild.example.com'))?.renewPending, poll).toBe(false);
+    // Caddy can reissue, and the monitor see it, before the second request has its turn. Then nothing is in
+    // progress and both are accepted, so the pair is sent again.
+    await expect(async () => {
+      await settled();
+      const pair = await Promise.all([0, 1].map(() => api.post(`/api/certificates/${wild.id}/renew`)));
+      expect(pair.map(r => r.status()).sort()).toEqual([202, 409]);
+      const refused = pair.find(r => r.status() === 409)!;
+      expect((await refused.json()).message).toContain('already in progress');
+    }).toPass({ timeout: 30_000 });
+    await settled();
   });
 });

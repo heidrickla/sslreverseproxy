@@ -15,7 +15,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
     {
-        services.AddDbContext<AppDbContext>(o => o.UseSqlite(DatabaseFile.ConnectionString(config)));
+        services.AddDbContext<AppDbContext>(o => o.UseSqlite(DatabaseFile.ConnectionString(config)).AddInterceptors(new LockWait()));
 
         services.Configure<ProxyOptions>(config.GetSection(ProxyOptions.SectionName));
 

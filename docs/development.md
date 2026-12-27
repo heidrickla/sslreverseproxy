@@ -55,14 +55,14 @@ The Caddy build with the rate-limit and Cloudflare plugins is in [server/README.
 
 ## Browser tests
 
-`bun run e2e` starts the control plane with demo data on a new database, builds and previews the UI, and checks every view in both themes, server statuses and live status updates. With `SSLRP_TEST_CADDY` naming a Caddy built with the plugins, it also starts the proxy, checks plaintext and TLS hosts and a stripped path route on its HTTP port, checks the dashboard shows the traffic it served, reads certificates from Caddy and renews a wildcard through the UI. A local listener checks the Settings test alert, and a virtual authenticator registers a passkey and signs in with it. A second control plane, in Production on a new database, goes through setup from its link.
+`bun run e2e` starts the control plane with demo data on a new database, builds the UI, serves it from the control plane, and checks every view in both themes, server statuses and live status updates. With `SSLRP_TEST_CADDY` naming a Caddy built with the plugins, it also starts the proxy, checks plaintext and TLS hosts and a stripped path route on its HTTP port, checks the dashboard shows the traffic it served, reads certificates from Caddy and renews a wildcard through the UI. A local listener checks the Settings test alert, and a virtual authenticator registers a passkey and signs in with it. A second control plane, in Production on a new database, goes through setup from its link.
 
 The specs share that control plane, so `playwright.config.ts` groups them: the ones that need the servers as seeded run first, then the ones that add servers or compare configs, one at a time. A spec in neither group must leave the servers and the proxy alone.
 
 | Needs | Detail |
 | --- | --- |
 | Browser | `bunx playwright install chromium`, once |
-| Free ports | 5195 (API), 4173 (preview), 5196 (setup), 8790 (alert listener); with Caddy also 8780, 8743, 2019 and 8791 (sign-in stub) |
+| Free ports | 5195 and 4173 (API and UI), 5196 (setup), 8790 (alert listener); with Caddy also 8780, 8743, 2019 and 8791 (sign-in stub) |
 | Caddy | issues from its own CA, with config and data under the run's temp directory |
 
 ## CI
@@ -76,6 +76,8 @@ The specs share that control plane, so `playwright.config.ts` groups them: the o
 | Browser smoke test | `bun run e2e` with Caddy |
 | Container image | builds `server/Dockerfile`, then `.github/scripts/check_image.sh`: Caddy modules, hybrid TLS, unprivileged user, healthcheck, pages and setup link; checks `install.sh` with ShellCheck |
 | Dependency CVEs (npm, high+, self-fixing) | scheduled and manual runs only: applies `bun audit fix` when it clears the audit and the frontend gates, and commits the lock file |
+
+The backend and browser jobs keep what they compiled, keyed on `server/` and the SDK version, so a change that touches neither compiles nothing. The tests and the advisory checks run every time, and a pull request's build is never kept.
 
 ## Release
 

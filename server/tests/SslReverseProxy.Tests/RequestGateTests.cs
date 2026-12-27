@@ -36,8 +36,6 @@ namespace SslReverseProxy.Tests;
 /// </summary>
 public class RequestGateTests
 {
-    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(1);
-
     private static async Task<bool> FinishesWithin(Task t, TimeSpan wait) => await Task.WhenAny(t, Task.Delay(wait)) == t;
 
     private static Guid NewUser(PasskeyFactory f, Role role) => f.Db(db =>
@@ -106,8 +104,8 @@ public class RequestGateTests
             var read = admin.GetAsync("/api/whoami");
             Assert.True(await FinishesWithin(read, TimeSpan.FromSeconds(10)), "a read waited for the gate");
             Assert.Equal(HttpStatusCode.OK, (await read).StatusCode);
-            await Task.Delay(Settle);
-            Assert.Empty(routes.Zip(sent).Where(x => x.Second.IsCompleted).Select(x => $"{x.First.Method} {x.First.Path}"));
+            await GateQueue.HoldsAsync(() => gate.Waiting, routes.Count,
+                routes.Zip(sent, (r, task) => ($"{r.Method} {r.Path}", (Task)task)).ToArray());
         }
         finally
         {
@@ -129,8 +127,7 @@ public class RequestGateTests
         try
         {
             post = admin.PostAsJsonAsync("/api/users", new { name = "", email = "" });
-            await Task.Delay(Settle);
-            Assert.False(post.IsCompleted);
+            await GateQueue.HoldsAsync(() => gate.Waiting, 1, ("the request", post));
             Assert.Null(LastUsed()); // authentication records the key's use, and it has not run
         }
         finally
@@ -146,6 +143,7 @@ public class RequestGateTests
     {
         var step = new StepGate();
         using var f = new PasskeyFactory(interceptor: step);
+        var gate = f.Services.GetRequiredService<RequestGate>();
         var (admin, _) = f.WithKey();
         var owner = NewUser(f, Role.Admin);
         var (caller, callerKey) = await Key(f, NewUser(f, Role.Admin), "ApiKeyManage", "ServerRead");
@@ -155,10 +153,9 @@ public class RequestGateTests
             new { userId = owner, name = "racing", lifetimeDays = 30, scopes = new[] { "ServerRead" } });
         await step.Reached.WaitAsync(TimeSpan.FromSeconds(10));
         var revoke = admin.PostAsync($"/api/apikeys/{callerKey}/revoke", null);
-        var revokedFirst = await FinishesWithin(revoke, Settle);
+        await GateQueue.HoldsAsync(() => gate.Waiting, 1, ("the revocation", revoke));
         step.Release();
 
-        Assert.False(revokedFirst, "the caller's key was revoked while its request was under way");
         Assert.Equal(HttpStatusCode.Created, (await create).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await revoke).StatusCode);
         Assert.True(Order(f, "Create API Key") < Order(f, "Revoke API Key"));
@@ -169,6 +166,7 @@ public class RequestGateTests
     {
         var step = new StepGate();
         using var f = new PasskeyFactory(interceptor: step);
+        var gate = f.Services.GetRequiredService<RequestGate>();
         var (admin, _) = f.WithKey();
         var owner = NewUser(f, Role.Admin);
         var (caller, _) = await Key(f, NewUser(f, Role.Admin), "ApiKeyManage", "ServerRead");
@@ -177,10 +175,9 @@ public class RequestGateTests
         var create = caller.PostAsJsonAsync("/api/apikeys", new { userId = owner, name = "racing", lifetimeDays = 30 });
         await step.Reached.WaitAsync(TimeSpan.FromSeconds(10));
         var demote = admin.PutAsJsonAsync($"/api/users/{owner}", new { name = "Owner", role = "Editor", isActive = true });
-        var demotedFirst = await FinishesWithin(demote, Settle);
+        await GateQueue.HoldsAsync(() => gate.Waiting, 1, ("the demotion", demote));
         step.Release();
 
-        Assert.False(demotedFirst, "the owner was demoted while a key was being issued to it");
         var created = await create;
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var scopes = JsonNode.Parse(await created.Content.ReadAsStringAsync())!["scopes"]!.AsArray().Select(n => (string)n!);
@@ -194,6 +191,7 @@ public class RequestGateTests
     {
         var step = new StepGate();
         using var f = new PasskeyFactory(interceptor: step);
+        var gate = f.Services.GetRequiredService<RequestGate>();
         var (admin, _) = f.WithKey();
         var user = NewUser(f, Role.Admin);
         var (self, _) = await Key(f, user, "ServerRead", "UserWrite");
@@ -203,10 +201,9 @@ public class RequestGateTests
         var own = self.PutAsJsonAsync($"/api/users/{user}", new { name = "Self", role = "Editor", isActive = true });
         await step.Reached.WaitAsync(TimeSpan.FromSeconds(10));
         var demote = admin.PutAsJsonAsync($"/api/users/{user}", new { name = "Self", role = "Viewer", isActive = true });
-        var demotedFirst = await FinishesWithin(demote, Settle);
+        await GateQueue.HoldsAsync(() => gate.Waiting, 1, ("the demotion", demote));
         step.Release();
 
-        Assert.False(demotedFirst, "the user was demoted while its own change was under way");
         Assert.Equal(HttpStatusCode.OK, (await own).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await demote).StatusCode);
         Assert.Equal(Role.Viewer, f.Db(db => db.Users.Single(u => u.Id == user).Role));
@@ -217,6 +214,7 @@ public class RequestGateTests
     {
         var step = new StepGate();
         using var f = new PasskeyFactory(interceptor: step);
+        var gate = f.Services.GetRequiredService<RequestGate>();
         var (admin, _) = f.WithKey();
         var (caller, callerKey) = await Key(f, NewUser(f, Role.Admin));
         var auth = new SoftAuthenticator();
@@ -230,10 +228,9 @@ public class RequestGateTests
         });
         await step.Reached.WaitAsync(TimeSpan.FromSeconds(10));
         var revoke = admin.PostAsync($"/api/apikeys/{callerKey}/revoke", null);
-        var revokedFirst = await FinishesWithin(revoke, Settle);
+        await GateQueue.HoldsAsync(() => gate.Waiting, 1, ("the revocation", revoke));
         step.Release();
 
-        Assert.False(revokedFirst, "the caller's key was revoked while its registration was under way");
         Assert.Equal(HttpStatusCode.Created, (await register).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await revoke).StatusCode);
         Assert.True(Order(f, "Register Passkey") < Order(f, "Revoke API Key"));

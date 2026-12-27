@@ -2,11 +2,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
+import { apiDirectory } from '../playwright.config';
 
 // A first run as an installation has it: a Production control plane over a new database, serving the built pages.
 const port = 5196;
 const origin = `http://localhost:${port}`;
-const app = path.resolve('server/src/SslReverseProxy.Api/bin/Debug/net10.0/SslReverseProxy.Api.dll');
+const app = path.join(apiDirectory, 'SslReverseProxy.Api.dll');
 const env = {
   ...process.env,
   ASPNETCORE_ENVIRONMENT: 'Production',
