@@ -33,6 +33,13 @@ COPY server/ .
 RUN dotnet restore src/SslReverseProxy.Api/SslReverseProxy.Api.csproj
 RUN dotnet publish src/SslReverseProxy.Api/SslReverseProxy.Api.csproj -c Release -o /app --no-restore
 
+# What the image takes from the stages above, and nothing else: with these layers in the build cache, the image is
+# built without fetching the Go, Bun and .NET toolchains.
+FROM scratch AS made
+COPY --from=caddy /usr/bin/caddy /caddy
+COPY --from=build /app /app
+COPY --from=pages /src/dist /pages
+
 # Ubuntu 26.04 for its OpenSSL 3.5: .NET takes its TLS key exchange from there, and the default
 # image's OpenSSL 3.0 has no post-quantum hybrid (X25519MLKEM768).
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute AS final
@@ -43,12 +50,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+COPY --from=made /caddy /usr/bin/caddy
 # The API and Caddy run as the image's app user; Caddy binds 80 and 443 through this capability.
 RUN setcap cap_net_bind_service=+ep /usr/bin/caddy
 
-COPY --from=build /app .
-COPY --from=pages /src/dist ./wwwroot
+COPY --from=made /app .
+COPY --from=made /pages ./wwwroot
 
 # Persisted data (the database, its API-key pepper, the proxy config and Caddy's certificates), owned by the app user.
 RUN mkdir -p /data && chown "$APP_UID" /data
