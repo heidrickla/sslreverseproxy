@@ -107,3 +107,10 @@ It reads these from the environment, or from a `.env` file beside it. All are op
 | `SSLRP_API_KEY_PEPPER` | Only for a database from before the app kept its own |
 
 Rules and certificates you add are pushed to Caddy from the console. Caddy starts with the service once there is something to serve.
+
+
+## Additional troubleshooting
+
+- If a rule is refused with `Loopback upstreams are not allowed by policy`, remember that `localhost` in the container is the container itself. Use the intended service's address if policy permits it.
+- Safari does not persist the secure session cookie at plain `http://localhost`; use an HTTPS console domain or a supported browser.
+- If the console logs `Security:ApiKeyPepper is not set`, follow the guidance above for an older database whose API keys predate a persisted pepper.

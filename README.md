@@ -14,17 +14,7 @@ curl -fsSLO https://raw.githubusercontent.com/heidrickla/sslreverseproxy/main/in
 
 The script asks for a domain name (optional), shows what it will do, downloads the app, starts it, and prints a link. The link opens a page that creates the administrator with a passkey; it works once, for one hour. Leave out `sudo` when your user may run Docker.
 
-Keep the script, and run it the same way each time:
-
-| To | Run |
-|---|---|
-| Get a new link | `sudo ./install.sh link` |
-| Change the domain, email or ports | `sudo ./install.sh` |
-| Upgrade; keys, certificates and settings stay | `sudo ./install.sh upgrade` |
-| Remove the app and keep its data | `sudo ./install.sh uninstall` |
-| Remove everything | `sudo ./install.sh uninstall --delete-data` |
-
-Unattended installation, installing without the script, and every setting: [docs/install.md](docs/install.md). An installation made with the compose file is taken over by the same command; read [From an older installation](docs/install.md#from-an-older-installation) first.
+Keep the script. Run `sudo ./install.sh upgrade` to update while retaining keys, certificates and settings, or `sudo ./install.sh link` for a new setup link. See [installation](docs/install.md) for other commands, settings, removal, and [migration from older installations](docs/install.md#from-an-older-installation).
 
 ## Publish your first site
 
@@ -67,43 +57,11 @@ Caddy gets the certificate and renews it. The SSL page shows its state.
 
 ## Screenshots
 
-Taken with demo data.
-
-| Proxy control | Reload preview |
-| --- | --- |
-| ![Proxy control](docs/screenshots/proxy-control.png) | ![Reload preview](docs/screenshots/reload-preview.png) |
-
-| Servers | Proxy rules |
-| --- | --- |
-| ![Servers](docs/screenshots/servers.png) | ![Proxy rules](docs/screenshots/proxy-rules.png) |
-
-| Recent requests to a rule | Sign-in on a rule |
-| --- | --- |
-| ![Recent requests to a rule](docs/screenshots/recent-requests.png) | ![Sign-in on a rule](docs/screenshots/rule-sign-in.png) |
-
-| API keys | New API key |
-| --- | --- |
-| ![API keys](docs/screenshots/api-keys.png) | ![New API key](docs/screenshots/api-key-new.png) |
-
-| SSL certificates | Users |
-| --- | --- |
-| ![SSL certificates](docs/screenshots/certificates.png) | ![Users](docs/screenshots/users.png) |
-
-| Backup | Audit log |
-| --- | --- |
-| ![Backup](docs/screenshots/backup.png) | ![Audit log](docs/screenshots/audit-log.png) |
+[See the full console tour](docs/screenshots.md), from demo data.
 
 ## Troubleshooting
 
-| Symptom | Fix |
-|---|---|
-| The installer says a port is in use | It names the program that holds it. Stop that program, or give another port, such as `sudo ./install.sh --http-port 8000`. |
-| The setup page waits for the certificate | It shows the last error. The domain's DNS record has to point at this computer, and ports 80 and 443 have to be reachable from the internet. |
-| A rule is refused with `Loopback upstreams are not allowed by policy` | The app runs in a container, where `localhost` is the container itself. Give this computer's network address instead. |
-| The setup link is lost or too old | `sudo ./install.sh link` |
-| The passkey is lost, or the domain changed | Sign in with the recovery key that setup showed, then add a passkey under Settings. A passkey works only at the address it was made at. |
-| Safari does not stay signed in at `http://localhost` | Safari keeps no secure cookie there. Use another browser, or give the console a domain. |
-| The log says `Security:ApiKeyPepper is not set` | The database is from before the app kept its own pepper. Set `Security__ApiKeyPepper` to the value used then ([docs/install.md](docs/install.md#from-an-older-installation)). |
+The setup page shows certificate errors. Ensure DNS points to the proxy and its chosen HTTP/HTTPS ports are free and reachable. If the setup link expires, run `sudo ./install.sh link`. Recover a lost passkey with the recovery key created at setup. See [installation](docs/install.md) for port overrides, legacy migration and recovery.
 
 ## Documentation
 
